@@ -284,7 +284,9 @@ fn start_pointer_timer(window: WebviewWindow) {
             return;
         }
         let Ok(win) = native(&window) else {
-            timer.invalidate();
+            // A transient lookup failure after wake must not leave sampling
+            // set forever with no live timer to restore click-through.
+            timer.setFireDate(&NSDate::dateWithTimeIntervalSinceNow(0.5));
             return;
         };
         let buttons = NSEvent::pressedMouseButtons();

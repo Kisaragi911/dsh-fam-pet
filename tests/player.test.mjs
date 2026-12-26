@@ -138,3 +138,82 @@ test('等待 WebKit 呈现首帧，取消迟到回调，淡出计时器不暂停
   assert.equal(videos[0].style.opacity, '1')
   player.dispose()
 })
+
+test('Mac 两层反复切换只加载两次，失效的循环和一次性动作仍重新加载', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { player, videos } = build({ reuseLoops: true })
+  let loads = 0
+  for (const v of videos) {
+    Object.defineProperty(v, 'src', { set() { loads++ } })
+    v.readyState = 2
+    v.play = () => { v.paused = false }
+    v.pause = () => { v.paused = true }
+  }
+  const show = name => {
+    player.play(name)
+    player.targetVideo.dispatch('loadeddata')
+    t.mock.timers.tick(180)
+    assert.equal(player.video.__clip, name)
+    assert.equal(videos.filter(v => !v.paused).length, 1)
+    assert.equal(player.targetVideo, player.video)
+  }
+  for (let i = 0; i < 500; i++) {
+    show('lean')
+    show('deal')
+  }
+  assert.equal(loads, 2)
+  videos[1].readyState = 0
+  show('lean')
+  assert.equal(loads, 3)
+  show('puke')
+  show('lean')
+  show('puke')
+  assert.equal(loads, 6)
+  player.dispose()
+})
+
+test('Mac 切换被取消时保留可见循环，暂停未出帧的图层并忽略迟到回调', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { player, videos } = build({ waitForFrame: true, reuseLoops: true })
+  const frames = []
+  for (const v of videos) {
+    v.requestVideoFrameCallback = fn => frames.push(fn)
+    v.cancelVideoFrameCallback = () => {}
+    v.readyState = 2
+  }
+  player.play('lean')
+  frames.shift()()
+  player.play('puke')
+  assert.equal(player.targetVideo, videos[0])
+  player.play('lean')
+  frames.shift()()
+  t.mock.timers.tick(180)
+  assert.equal(player.targetVideo, videos[1])
+  assert.equal(player.video, videos[1])
+  assert.equal(player.name, 'lean')
+  assert.equal(videos[1].plays, 1)
+  assert.ok(videos[0].pauses > 0)
+  player.dispose()
+})
+
+test('Mac 复用已解码的循环仍等 WebKit 新帧才揭示，单次动作每次重新加载', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { player, videos } = build({ waitForFrame: true, reuseLoops: true })
+  const frames = []
+  let loads = 0
+  for (const v of videos) {
+    Object.defineProperty(v, 'src', { set() { loads++ } })
+    v.requestVideoFrameCallback = fn => frames.push(fn)
+    v.readyState = 2
+  }
+  for (const name of ['lean', 'puke', 'lean', 'puke', 'lean']) {
+    const prev = player.video
+    player.play(name)
+    assert.equal(player.video, prev)
+    frames.shift()()
+    t.mock.timers.tick(180)
+    assert.equal(player.video.__clip, name)
+  }
+  assert.equal(loads, 3)
+  player.dispose()
+})

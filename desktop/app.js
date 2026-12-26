@@ -42,8 +42,14 @@ if (MAC_PILOT) {
   for (const clip of Object.values(manifest.clips)) clip.file = clip.file.replace(/\.webm$/, '.mov')
 }
 let failure = null
+const retried = new WeakSet()
 const player = createPlayer({
-  stage: pet, manifest, waitForFrame: MAC_PILOT, baseUrl: './pet/',
+  stage: pet, manifest, waitForFrame: MAC_PILOT, reuseLoops: MAC_PILOT, baseUrl: './pet/',
+  onReuse(v) {
+    // Reused layers won't emit a new loadstart or canplay.
+    retried.delete(v)
+    if (v.paused && !suspended) invoke('play_current')
+  },
   onEnd: () => machine.onClipEnd(),
   onFail: () => {
     failure = '动画解码失败，已显示静态图'
@@ -54,21 +60,20 @@ if (MAC_PILOT) {
   // WKWebView can reject autoplay in Low Power Mode. Only retry a muted,
   // visible clip, never a layer that has already faded out.
   window.addEventListener('fam-play-current', () => {
-    const v = [...pet.querySelectorAll('video')].find(video => video.__clip === player.name)
-    if (!suspended && v?.muted && v.paused && !v.ended && v.readyState >= 2) {
+    const v = player.targetVideo
+    if (!suspended && !hostPaused && !document.hidden && v?.muted && v.paused && !v.ended && v.readyState >= 2) {
       v.play().catch(() => { failure = '请点击角色开始播放'; showStatus() })
     }
   })
   pet.addEventListener('canplay', event => {
-    if (event.target.paused && !suspended) invoke('play_current')
+    if (event.target === player.targetVideo && event.target.paused && !suspended) invoke('play_current')
   }, true)
   // WebKit can also pause a decoded layer *after* canplay. Retry once
   // per load, only if the same muted clip is still wanted and visible.
-  const retried = new WeakSet()
   pet.addEventListener('loadstart', ({ target }) => retried.delete(target), true)
   pet.addEventListener('pause', ({ target: v }) => {
     const active = () => !suspended && !hostPaused && !document.hidden && !player.isPaused &&
-      v.__clip === player.name && v.muted && v.paused && !v.ended && v.readyState >= 2
+      v === player.targetVideo && v.muted && v.paused && !v.ended && v.readyState >= 2
     if (!active() || retried.has(v)) return
     const clip = v.__clip
     setTimeout(() => {

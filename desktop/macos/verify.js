@@ -87,6 +87,22 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
   watching = false
   player.play('lean')
   await wait(() => playing('lean'), 'idle after clips')
+  // Returning to a decoded loop should not reload the movie. Count actual
+  // WebKit resource loads, and confirm the resumed layer advances each time.
+  let reloads = 0
+  const countLoad = () => { reloads++ }
+  pet.addEventListener('loadstart', countLoad, true)
+  for (let i = 0; i < 6; i++) {
+    const name = i % 2 ? 'lean' : 'deal'
+    player.play(name, { loop: true })
+    await wait(() => playing(name), 'reuse ' + name)
+    const v = player.video
+    const t = v.currentTime
+    await sleep(210)
+    await wait(() => !v.paused && v.currentTime !== t && videos.every(layer => layer === v || layer.paused), 'resumed loop')
+  }
+  pet.removeEventListener('loadstart', countLoad, true)
+  if (reloads > 1) problems.push({ reloads })
   const center = async () => {
     const [x, y] = await invoke('verify_origin')
     const r = pet.getBoundingClientRect()
@@ -206,6 +222,6 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
   const ok = disabled && scoot.ok && updates && checked && recovered && followDSH && library && weekOnly && both && compact && input && paused && menu && stationary && !lowered && raised && ended.includes(action) && loops > 0 &&
     layers.size === 2 && !blanks && crossfades > 0 && !problems.length && mask.includes(0) && mask.includes(1)
   return { ok, disabled, scoot, updates, liveUpdate, visibility, wakeInput, recovered, codex, liveDSH: !!backend, followDSH, library, weekOnly, both, compact, input, paused, alpha, decoded: Object.keys(manifest.clips).length, problems, layers: layers.size,
-    samples, blanks, gaps, crossfades, fps, loops, action, ended, menu, stationary, before, lowered, raised,
+    samples, blanks, gaps, crossfades, fps, loops, reloads, action, ended, menu, stationary, before, lowered, raised,
     scale: devicePixelRatio, runtime: navigator.userAgent }
 }

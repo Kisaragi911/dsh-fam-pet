@@ -126,6 +126,18 @@ export function createPlayer(opts) {
       return false
     }
 
+    // If a short action was cancelled before its first frame, the desired
+    // loop is still visible. Don't start a second copy on the other layer.
+    const visible = videos[front]
+    if (opts.reuseLoops && loop && pending && visible.__clip === name &&
+        visible.__loop && !visible.paused && !visible.ended && !visible.error && visible.readyState >= 2) {
+      const abandoned = pending.incoming
+      cancelPending()
+      currentName = name
+      currentLoop = true
+      abandoned.pause()
+      return true
+    }
     cancelPending()
 
     const back = 1 - front
@@ -134,13 +146,17 @@ export function createPlayer(opts) {
     currentName = name
     currentLoop = !!loop
 
+    // WebKit keeps the previous loop on the idle layer. Resume it without
+    // reloading the movie or restarting its decoder after every action.
+    const reuse = opts.reuseLoops && loop && incoming.__loop && incoming.__clip === name &&
+      !incoming.error && !incoming.ended && incoming.readyState >= 2
     incoming.loop = !!loop
     incoming.__clip = name
     incoming.__loop = !!loop
-    incoming.src = urlOf(clip)
+    if (!reuse) incoming.src = urlOf(clip)
     // On WebKit, seeking just after assigning src can invalidate the first frame.
     const waitForFrame = opts.waitForFrame && incoming.requestVideoFrameCallback
-    if (!waitForFrame) {
+    if (!waitForFrame && !reuse) {
       try { incoming.currentTime = 0 } catch (err) {}
     }
     const starting = incoming.play()
@@ -175,6 +191,12 @@ export function createPlayer(opts) {
       show()
     }
     pending = item
+    if (reuse && opts.onReuse) opts.onReuse(incoming)
+    if (reuse && !waitForFrame && !incoming.paused) {
+      // Without a frame callback we can use the already decoded image.
+      item.onReady()
+      return true
+    }
     if (waitForFrame) {
       // loadeddata can precede presentation of the transparent HEVC layer.
       item.frame = incoming.requestVideoFrameCallback(item.onReady)
@@ -251,5 +273,6 @@ export function createPlayer(opts) {
     get isPaused() { return paused },
     get isLooping() { return currentLoop },
     get video() { return videos[front] },
+    get targetVideo() { return pending ? pending.incoming : videos[front] },
   }
 }
