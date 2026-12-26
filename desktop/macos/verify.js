@@ -1,8 +1,12 @@
+import { verifyScoot, verifyUpdates } from '../verify.js'
+
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-export async function verifyMac({ player, machine, manifest, mask, panel, settings, samplePair, bubble }) {
+export async function verifyMac({ player, machine, manifest, mask, panel, settings, samplePair, bubble, interact, apply, toggleMenu }) {
   const invoke = window.__TAURI__.core.invoke
   settings.source = 'auto'
+  settings.scoot = true
+  settings.bubblePersist = false
   const [initial] = await invoke('sample')
   const pet = document.getElementById('pet')
   const videos = [...pet.querySelectorAll('video')]
@@ -83,9 +87,10 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
   watching = false
   player.play('lean')
   await wait(() => playing('lean'), 'idle after clips')
-  const anchor = () => {
+  const center = async () => {
+    const [x, y] = await invoke('verify_origin')
     const r = pet.getBoundingClientRect()
-    return [screenX + r.left, screenY + r.bottom, innerWidth, innerHeight].join(',')
+    return [x + r.left + r.width / 2, y + innerHeight - r.bottom, innerWidth, innerHeight]
   }
   // Keep real session data out of screenshots, reports and test fixtures.
   const [live, backend] = await invoke('sample')
@@ -97,7 +102,7 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
     phase: 'thinking', week: { used_percent: 12 } }
   samplePair([mock, null])
   await wait(() => playing('deal_b'), 'Codex thinking')
-  const before = anchor()
+  const before = (await center()).join(',')
   pet.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 }))
   await sleep(200)
   const usage = () => panel.element.querySelector('.fam-usage').textContent
@@ -128,12 +133,12 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
   editor.querySelector('[data-do=back]').click()
   await sleep(120)
   const box = panel.element.getBoundingClientRect()
-  const open = anchor()
+  const open = (await center()).join(',')
   const menu = panel.isOpen && box.width > 0 && box.left >= 0 && box.right <= innerWidth &&
     box.top >= 0 && box.bottom <= innerHeight
   panel.element.querySelector('.acts button.primary').click()
   await sleep(200)
-  const stationary = !panel.isOpen && before === open && before === anchor()
+  const stationary = !panel.isOpen && before === open && before === (await center()).join(',')
   settings.bubble = settings.bubbleTitle = settings.bubbleUsage = true
   samplePair([{ ...mock, running: false, action: 'compaction', used: null }, null])
   const compact = machine.overlay === 'compaction' && bubble.visible &&
@@ -169,11 +174,38 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
   }
   const wakeInput = await invoke('verify_input')
   const paused = wakeInput && visibility.sleep && visibility.toggle && visibility.settings && visibility.home && Object.values(visibility).every(Boolean)
+  await toggleMenu(true)
+  const switcher = panel.element.querySelector('[aria-label="移动彩蛋"]')
+  switcher.click()
+  await toggleMenu(false)
+  const origin = await center()
+  apply({ used: 85, capacity: 100, running: false })
+  await interact()
+  await sleep(350)
+  const disabled = !settings.scoot && origin[0] === (await center())[0]
+  machine.clearActions()
+  await toggleMenu(true)
+  switcher.click()
+  await toggleMenu(false)
+  const scoot = await verifyScoot({ machine, interact, apply, samplePair, settings, anchor: center, toggleMenu, bubble })
+  const updates = await verifyUpdates(panel, toggleMenu)
+  await invoke('open_release') // In verification mode only resolve the system browser.
+  let liveUpdate = null
+  // The panel opens before the asynchronous hit-region update finishes.
+  // Discard the previous mock error and wait for a new, completed result.
+  const message = panel.element.querySelector('.updates output')
+  message.textContent = ''
+  if (await invoke('verify_menu', { via: 'updates' })) {
+    await wait(() => panel.isOpen && message.textContent && !panel.element.querySelector('.updates button').disabled, 'release check', 10000)
+    liveUpdate = message.textContent
+    await toggleMenu(false)
+  }
+  const checked = liveUpdate === null || /^(已是最新版|发现新版 |当前版本高于正式版 )/.test(liveUpdate)
   const lowered = await invoke('topmost', { enabled: false })
   const raised = await invoke('topmost', { enabled: true })
-  const ok = recovered && followDSH && library && weekOnly && both && compact && input && paused && menu && stationary && !lowered && raised && ended.includes(action) && loops > 0 &&
+  const ok = disabled && scoot.ok && updates && checked && recovered && followDSH && library && weekOnly && both && compact && input && paused && menu && stationary && !lowered && raised && ended.includes(action) && loops > 0 &&
     layers.size === 2 && !blanks && crossfades > 0 && !problems.length && mask.includes(0) && mask.includes(1)
-  return { ok, visibility, wakeInput, recovered, codex, liveDSH: !!backend, followDSH, library, weekOnly, both, compact, input, paused, alpha, decoded: Object.keys(manifest.clips).length, problems, layers: layers.size,
+  return { ok, disabled, scoot, updates, liveUpdate, visibility, wakeInput, recovered, codex, liveDSH: !!backend, followDSH, library, weekOnly, both, compact, input, paused, alpha, decoded: Object.keys(manifest.clips).length, problems, layers: layers.size,
     samples, blanks, gaps, crossfades, fps, loops, action, ended, menu, stationary, before, lowered, raised,
     scale: devicePixelRatio, runtime: navigator.userAgent }
 }

@@ -224,7 +224,7 @@ async function verifyStartupChanges(shadow) {
   return !input.checked && state === 'off'
 }
 
-async function verifyUpdates(panel, toggleMenu) {
+export async function verifyUpdates(panel, toggleMenu) {
   const original = window.fetch
   const output = panel.element.querySelector('.updates output')
   try {
@@ -242,25 +242,25 @@ async function verifyUpdates(panel, toggleMenu) {
   }
 }
 
-async function verifyScoot({ machine, interact, apply, samplePair, settings, anchor, toggleMenu, bubble }) {
+export async function verifyScoot({ machine, interact, apply, samplePair, settings, anchor, toggleMenu, bubble }) {
   settings.sound = false
   settings.bubble = true
-  const start = anchor()
+  const start = await anchor()
   for (const [used, running] of [[60, false], [75, true]]) {
     apply({ used, capacity: 100, running })
     await interact()
     await sleep(120)
-    if (machine.overlayClip === 'idle_c1' || anchor()[0] !== start[0]) throw Error('Unexpected scoot')
+    if (machine.overlayClip === 'idle_c1' || (await anchor())[0] !== start[0]) throw Error('Unexpected scoot')
     machine.clearActions()
   }
   const cross = async () => {
     await interact()
     if (machine.overlayClip !== 'idle_c1') throw Error('Missing scoot clip')
     await sleep(450)
-    const during = anchor()[0]
+    const during = (await anchor())[0]
     const talking = bubble.visible
     await waitFor(() => !machine.overlay, 'Scoot timeout', 260)
-    return { during, talking, end: anchor() }
+    return { during, talking, end: await anchor() }
   }
   settings.source = 'codex'
   samplePair([{ used: 61, capacity: 100, running: false }, null])
@@ -273,17 +273,17 @@ async function verifyScoot({ machine, interact, apply, samplePair, settings, anc
   await sleep(600)
   await toggleMenu(true)
   await sleep(150)
-  const stopped = anchor()
+  const stopped = await anchor()
   await sleep(300)
   await toggleMenu(false)
-  const cancelled = machine.overlayClip !== 'idle_c1' && anchor()[0] === stopped[0] && stopped[0] < start[0]
+  const cancelled = machine.overlayClip !== 'idle_c1' && (await anchor())[0] === stopped[0] && stopped[0] < start[0]
   await interact()
   await sleep(380)
   apply({ used: 75, capacity: 100, running: true })
   await sleep(150)
-  const workingAt = anchor()[0]
+  const workingAt = (await anchor())[0]
   await sleep(300)
-  const working = machine.base === 'think' && !machine.overlay && anchor()[0] === workingAt && workingAt < stopped[0]
+  const working = machine.base === 'think' && !machine.overlay && (await anchor())[0] === workingAt && workingAt < stopped[0]
   const ok = left.talking && !right.talking && cancelled && working &&
     start[0] > left.during && left.during > left.end[0] && left.end[0] < right.during && right.during < right.end[0] &&
     Math.abs(start[0] - right.end[0]) <= 1 && start[1] === left.end[1] && start[1] === right.end[1]

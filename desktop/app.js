@@ -84,7 +84,8 @@ if (MAC_PILOT) {
     clearTimeout(settleTimer)
     if (hostPaused) return
     // Geometry may be unavailable for a moment after a display reconnects.
-    arrange(false).catch(() => setTimeout(() => {
+    const layout = trip ? stopScoot() : arrange(false)
+    layout.catch(() => setTimeout(() => {
       if (!hostPaused) arrange(false).catch(() => {})
     }, 900))
     if (!document.hidden) {
@@ -250,13 +251,12 @@ const panel = createPanel({
   },
 })
 
-if (MAC_PILOT) panel.element.querySelector('[aria-label="移动彩蛋"]').closest('.row').remove()
 const dialogues = createDialogueEditor(panel.element, invoke, MAC_PILOT ? {
   folder: '「~/Library/Application Support/FemmeSoule」内',
   focus: enabled => invoke('edit_focus', { enabled }),
 } : {})
 const refreshStartup = MAC_PILOT ? () => {} : addLoginSwitch(panel.element, invoke)
-if (!MAC_PILOT) {
+function addUpdates() {
   const updates = document.createElement('div')
   updates.className = 'updates'
   updates.innerHTML = '<span></span><button>检查更新</button><button>发布页</button><output aria-live="polite"></output>'
@@ -285,6 +285,8 @@ if (!MAC_PILOT) {
     checkUpdates()
   })
 }
+
+addUpdates()
 
 function paint() {
   flipped = settings.mirror === 'always' || (settings.mirror === 'auto' && onRight)
@@ -399,7 +401,7 @@ function interact() {
   if (suspended || trip) return
   sfx.play('pop')
   say(INTERACT_BY_LEVEL[drunkLevel(percent)])
-  if (!MAC_PILOT && machine.base === 'idle' && settings.scoot !== false && percent > 60) return scootAcrossScreen().catch(stopScoot)
+  if (machine.base === 'idle' && settings.scoot !== false && percent > 60) return scootAcrossScreen().catch(stopScoot)
   machine.fire('interact')
 }
 
@@ -422,7 +424,7 @@ pet.onpointermove = async event => {
   if (Math.hypot(event.screenX - down.x, event.screenY - down.y) < 3) return
   down = null
   pet.releasePointerCapture(event.pointerId)
-  // Finish re-anchoring before Windows takes over the drag.
+  // Finish re-anchoring before the native drag starts.
   if (trip) await stopScoot()
   if (!suspended) {
     clearTimeout(settleTimer)

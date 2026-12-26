@@ -117,6 +117,73 @@ fn arrange(
     Ok((shift, right))
 }
 
+// AppKit and the WebView both use points. Keep the bottom edge fixed and
+// account for the space reserved on one side of the pet for the menu.
+type Route = (f64, f64, f64, f64, bool);
+
+fn route(area: NSRect, frame: NSRect, offset: f64) -> Option<Route> {
+    let span = area.size.width - frame.size.width;
+    if span < 0. || frame.size.height > area.size.height {
+        return None;
+    }
+    let left = area.origin.x;
+    let margin = 10_f64.min(span / 2.);
+    let start = frame.origin.x.clamp(left, left + span);
+    let right = start + offset < left + span / 2.;
+    let end = left + if right { span - margin } else { margin };
+    let bottom = area.origin.y;
+    let y = frame
+        .origin
+        .y
+        .clamp(bottom, bottom + (area.size.height - frame.size.height));
+    // The shared motion code divides the native distance by the scale.
+    // Applying backingScaleFactor here would halve the distance on Retina.
+    Some((start, y, end, 1., right))
+}
+
+#[tauri::command]
+fn scoot_path(window: WebviewWindow, offset: f64) -> tauri::Result<Option<Route>> {
+    let win = native(&window)?;
+    Ok(win
+        .screen()
+        .and_then(|screen| route(screen.visibleFrame(), win.frame(), offset)))
+}
+
+#[tauri::command]
+fn scoot_frame(
+    window: WebviewWindow,
+    state: tauri::State<'_, Mutex<Vec<Region>>>,
+    x: f64,
+    y: f64,
+    bounds: [f64; 4],
+) -> tauri::Result<()> {
+    let win = native(&window)?;
+    if window.state::<Controls>().paused.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    win.setFrameOrigin(NSPoint::new(x, y));
+    // The same silhouette moves with the clip; only its bounds change per frame.
+    if let Some(pet) = state.lock().unwrap().first_mut() {
+        [pet.x, pet.y, pet.width, pet.height] = bounds;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn open_release() -> Result<(), &'static str> {
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSString, NSURL};
+    let page = NSString::from_str("https://github.com/ste1lifex/dsh-fam-pet/releases/latest");
+    let url = NSURL::URLWithString(&page).ok_or("发布页地址无效")?;
+    let workspace = NSWorkspace::sharedWorkspace();
+    let opened = if verifying() {
+        workspace.URLForApplicationToOpenURL(&url).is_some()
+    } else {
+        workspace.openURL(&url)
+    };
+    opened.then_some(()).ok_or("无法打开浏览器")
+}
+
 // The pointer can leave both the silhouette and the window during a drag.
 // Use AppKit's button state to finish even when WKWebView misses pointerup.
 #[derive(Default)]
@@ -242,6 +309,17 @@ fn start_pointer_timer(window: WebviewWindow) {
     unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1. / 60., true, &callback) };
 }
 
+// WKWebView can report a constant screenX/screenY for this accessory
+// window. Measure the real native origin for the movement self-test.
+#[tauri::command]
+fn verify_origin(window: WebviewWindow) -> tauri::Result<Option<(f64, f64)>> {
+    if !verifying() {
+        return Ok(None);
+    }
+    let origin = native(&window)?.frame().origin;
+    Ok(Some((origin.x, origin.y)))
+}
+
 // Exercise the actual AppKit hit switch and movement code with local points.
 // No global event injection, cursor movement, or access to other apps.
 #[tauri::command]
@@ -350,13 +428,12 @@ fn menu_action(window: &WebviewWindow, id: &str) -> tauri::Result<()> {
             let hidden = window.state::<Controls>().activity.lock().unwrap().hidden;
             set_hidden(window, !hidden)?;
         }
-        "settings" | "home" => {
-            window.state::<Controls>().activity.lock().unwrap().pending =
-                Some(if id == "settings" {
-                    "window.dispatchEvent(new Event('fam-settings'))"
-                } else {
-                    "window.dispatchEvent(new Event('fam-home'))"
-                });
+        "settings" | "updates" | "home" => {
+            window.state::<Controls>().activity.lock().unwrap().pending = Some(match id {
+                "settings" => "window.dispatchEvent(new Event('fam-settings'))",
+                "updates" => "window.dispatchEvent(new Event('fam-updates'))",
+                _ => "window.dispatchEvent(new Event('fam-home'))",
+            });
             set_hidden(window, false)?;
         }
         _ => {}
@@ -368,6 +445,12 @@ fn menu_action(window: &WebviewWindow, id: &str) -> tauri::Result<()> {
 // An ordered-out WKWebView can suspend timers, so wake from the native side.
 #[tauri::command]
 fn verify_menu(window: WebviewWindow, via: String) -> tauri::Result<Option<bool>> {
+    // Default self-tests stay offline. Only this explicit flag exercises
+    // GitHub through the real menu action and WKWebView networking.
+    if verifying() && via == "updates" && std::env::args().any(|a| a == "--verify-updates") {
+        menu_action(&window, "updates")?;
+        return Ok(Some(true));
+    }
     if !verifying()
         || !matches!(
             via.as_str(),
@@ -434,10 +517,11 @@ fn menu(window: &WebviewWindow) -> tauri::Result<()> {
     let item = |id, label| MenuItem::with_id(app, id, label, true, None::<&str>);
     let toggle = item("toggle", "隐藏桌宠")?;
     let settings = item("settings", "设置…")?;
+    let updates = item("updates", "检查更新")?;
     let home = item("home", "归位")?;
     let quit = item("quit", "退出梵·醺儿")?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&toggle, &settings, &home, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&toggle, &settings, &updates, &home, &sep, &quit])?;
     app.manage(Controls {
         toggle,
         activity: Mutex::new(activity::State::default()),
@@ -525,10 +609,14 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             ready,
             arrange,
+            scoot_path,
+            scoot_frame,
+            open_release,
             drag,
             report,
             play_current,
             verify_input,
+            verify_origin,
             verify_menu,
             crate::sample,
             dialogues::read_lines,
@@ -564,6 +652,34 @@ mod tests {
 
     fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
         NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+    }
+
+    #[test]
+    fn scoot_round_trip_stays_on_negative_display_in_points() {
+        let area = rect(-1920., -200., 1920., 1050.);
+        let frame = rect(-700., -190., 690., 672.);
+        let left = route(area, frame, 165.).unwrap();
+        assert_eq!(left, (-700., -190., -1910., 1., false));
+        let other = rect(left.2, left.1, 690., 672.);
+        let right = route(area, other, -165.).unwrap();
+        assert_eq!(right, (-1910., -190., -700., 1., true));
+        // Same native window, pet on opposite sides of the midpoint.
+        let middle = rect(-1305., 0., 690., 672.);
+        assert!(route(area, middle, -165.).unwrap().4);
+        assert!(!route(area, middle, 165.).unwrap().4);
+    }
+
+    #[test]
+    fn scoot_respects_dock_and_small_work_areas() {
+        let area = rect(64., 40., 670., 640.);
+        // A narrow screen leaves only the in-window portion of the route.
+        assert_eq!(route(area, area, 155.), Some((64., 40., 64., 1., false)));
+        let dragged = rect(40., 50., 600., 640.);
+        assert_eq!(
+            route(area, dragged, -100.),
+            Some((64., 40., 124., 1., true))
+        );
+        assert!(route(area, rect(0., 0., 690., 672.), 165.).is_none());
     }
 
     #[test]
