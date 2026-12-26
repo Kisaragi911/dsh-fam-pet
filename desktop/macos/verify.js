@@ -1,0 +1,110 @@
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+export async function verifyMac({ player, machine, manifest, mask, panel, settings }) {
+  const invoke = window.__TAURI__.core.invoke
+  const pet = document.getElementById('pet')
+  const videos = [...pet.querySelectorAll('video')]
+  const wait = async (check, label, timeout = 3500) => {
+    const deadline = performance.now() + timeout
+    while (!check()) {
+      const v = videos.find(v => v.error)
+      if (v) throw Error(v.__clip + ': ' + v.error.code + ' ' + v.error.message)
+      if (performance.now() > deadline) {
+        const v = player.video
+        throw Error([label, v.__clip, v.readyState, v.currentTime, v.paused, document.visibilityState].join(' '))
+      }
+      await sleep(20)
+    }
+  }
+  const playing = name => player.video.__clip === name && !player.video.paused &&
+    player.video.readyState >= 2 && player.video.currentTime > 0.05
+  await wait(() => playing('lean'), 'idle')
+  const canvas = document.createElement('canvas')
+  canvas.width = 80
+  canvas.height = 66
+  const g = canvas.getContext('2d', { willReadFrequently: true })
+  const pixels = v => {
+    g.clearRect(0, 0, 80, 66)
+    g.drawImage(v, 0, 0, 80, 66)
+    const rgba = g.getImageData(0, 0, 80, 66).data
+    let clear = 0, opaque = 0
+    for (let i = 3; i < rgba.length; i += 4) {
+      if (!rgba[i]) clear++
+      if (rgba[i] > 245) opaque++
+    }
+    return { clear, opaque }
+  }
+  const problems = [], gaps = []
+  const layers = new Set()
+  let samples = 0, blanks = 0, crossfades = 0, watching = true
+  function sample() {
+    if (!watching) return
+    const weights = videos.map(v => v.readyState >= 2 ? Number(getComputedStyle(v).opacity) : 0)
+    if (Math.max(...weights) < 0.2) {
+      blanks++
+      if (gaps.length < 5) gaps.push(videos.map(v => [v.__clip, v.readyState, v.currentTime, getComputedStyle(v).opacity]))
+    }
+    if (Math.min(...weights) > 0.1) crossfades++
+    samples++
+    requestAnimationFrame(sample)
+  }
+  sample()
+  const idle = player.video
+  const alpha = pixels(idle)
+  let frames = 0, loops = 0, last = -1
+  function count(_, info) {
+    if (info.mediaTime < last) loops++
+    last = info.mediaTime
+    frames++
+    if (watching && player.video === idle) idle.requestVideoFrameCallback(count)
+  }
+  idle.requestVideoFrameCallback(count)
+  const start = performance.now()
+  await sleep(3100)
+  const fps = +(1000 * frames / (performance.now() - start)).toFixed(1)
+  const ended = []
+  for (const v of videos) v.addEventListener('ended', () => ended.push(v.__clip))
+  settings.sound = false
+  pet.dispatchEvent(new PointerEvent('pointerdown', { button: 0, buttons: 1 }))
+  pet.dispatchEvent(new PointerEvent('pointerup', { button: 0 }))
+  const action = machine.overlayClip
+  await wait(() => playing(action), 'interaction')
+  await wait(() => !machine.overlay && playing('lean'), 'return')
+  for (const name of Object.keys(manifest.clips)) {
+    player.play(name, { loop: true })
+    await wait(() => playing(name), name)
+    await sleep(110)
+    layers.add(player.video)
+    const { clear, opaque } = pixels(player.video)
+    if (clear < 50 || opaque < 50) problems.push({ name, clear, opaque })
+  }
+  watching = false
+  player.play('lean')
+  await wait(() => playing('lean'), 'idle after clips')
+  const anchor = () => {
+    const r = pet.getBoundingClientRect()
+    return [screenX + r.left, screenY + r.bottom, innerWidth, innerHeight].join(',')
+  }
+  const before = anchor()
+  pet.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 }))
+  await sleep(200)
+  const box = panel.element.getBoundingClientRect()
+  const open = anchor()
+  const menu = panel.isOpen && box.width > 0 && box.left >= 0 && box.right <= innerWidth &&
+    box.top >= 0 && box.bottom <= innerHeight
+  panel.element.querySelector('.acts button.primary').click()
+  await sleep(200)
+  const stationary = !panel.isOpen && before === open && before === anchor()
+  const input = await invoke('verify_input')
+  window.dispatchEvent(new Event('fam-pause'))
+  const paused = player.isPaused && videos.every(v => v.paused)
+  window.dispatchEvent(new Event('fam-resume'))
+  await wait(() => playing('lean'), 'resume')
+  const lowered = await invoke('topmost', { enabled: false })
+  const raised = await invoke('topmost', { enabled: true })
+  const ok = input && paused && menu && stationary && !lowered && raised && ended.includes(action) && loops > 0 &&
+    layers.size === 2 && !blanks && crossfades > 0 && !problems.length && mask.includes(0) && mask.includes(1)
+  return { ok, input, paused, alpha, decoded: Object.keys(manifest.clips).length, problems, layers: layers.size,
+    samples, blanks, gaps, crossfades, fps, loops, action, ended, menu, stationary, before, lowered, raised,
+    scale: devicePixelRatio, runtime: navigator.userAgent }
+}

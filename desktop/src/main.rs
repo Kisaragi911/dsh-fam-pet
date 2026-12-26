@@ -1,23 +1,46 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[cfg(target_os = "macos")]
+fn main() {
+    macos::run();
+}
+
+#[cfg(windows)]
 mod codex;
+#[cfg(windows)]
 mod dialogues;
+#[cfg(windows)]
 mod drag;
+#[cfg(windows)]
 mod fullscreen;
+#[cfg(windows)]
 mod instance;
+#[cfg(windows)]
 mod presence;
+#[cfg(windows)]
 mod startup;
+#[cfg(windows)]
 mod tray;
+#[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::{sync::Mutex, thread, time::Duration};
-use tauri::{Manager, WebviewWindow};
+use std::sync::Mutex;
+#[cfg(windows)]
+use std::{thread, time::Duration};
+#[cfg(windows)]
+use tauri::Manager;
+use tauri::WebviewWindow;
 
+#[cfg(windows)]
 static VERIFIED_CURSOR_RECOVERY: AtomicBool = AtomicBool::new(false);
 
 fn verifying() -> bool {
     std::env::args().any(|s| s == "--verify")
 }
 
+#[cfg(windows)]
 #[tauri::command]
 async fn sample(
     monitor: tauri::State<'_, Mutex<codex::Monitor>>,
@@ -34,6 +57,7 @@ fn topmost(window: WebviewWindow, enabled: bool) -> tauri::Result<bool> {
     window.is_always_on_top()
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn verify_sleep(window: WebviewWindow) {
     if verifying() {
@@ -60,6 +84,7 @@ fn verify_sleep(window: WebviewWindow) {
     }
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn drag(window: WebviewWindow) -> tauri::Result<()> {
     let target = window.clone();
@@ -72,6 +97,7 @@ fn drag(window: WebviewWindow) -> tauri::Result<()> {
 
 // Pin the route to the work area of the monitor where the click occurred.
 // The window and its asymmetric menu reserve both slide, without a resize.
+#[cfg(windows)]
 #[tauri::command]
 fn scoot_path(
     window: WebviewWindow,
@@ -92,6 +118,7 @@ fn scoot_path(
     Ok(Some((origin.x, origin.y, target, scale, to_right)))
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn scoot_frame(
     window: WebviewWindow,
@@ -110,6 +137,7 @@ fn scoot_frame(
 
 // Reserve a transparent strip on the side facing the screen interior. Opening
 // the editor never touches native bounds or moves the pet.
+#[cfg(windows)]
 #[tauri::command]
 fn arrange(
     window: WebviewWindow,
@@ -164,6 +192,7 @@ fn arrange(
     Ok((shift, on_right))
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn open_release() -> Result<(), String> {
     use std::ptr::{null, null_mut};
@@ -186,9 +215,17 @@ fn open_release() -> Result<(), String> {
 
 #[tauri::command]
 fn quit(window: WebviewWindow) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::Manager;
+        window.app_handle().exit(0);
+        Ok(())
+    }
+    #[cfg(windows)]
     window.close()
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn report(window: WebviewWindow, mut result: serde_json::Value) {
     if !verifying() {
@@ -232,6 +269,7 @@ fn regions(state: tauri::State<'_, Mutex<Vec<Region>>>, areas: Vec<Region>) {
 }
 
 // An ignored WebView receives no mousemove. Poll outside it to restore hit testing.
+#[cfg(windows)]
 fn follow_cursor(window: WebviewWindow, controls: tray::Controls) {
     let instance = window.state::<instance::Instance>();
     let mut ignored = Some(true);
@@ -354,6 +392,7 @@ fn follow_cursor(window: WebviewWindow, controls: tray::Controls) {
     }
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn ready(window: WebviewWindow) -> tauri::Result<bool> {
     let controls = tray::install(&window)?;
@@ -370,6 +409,7 @@ fn ready(window: WebviewWindow) -> tauri::Result<bool> {
     Ok(verifying())
 }
 
+#[cfg(windows)]
 fn main() -> std::io::Result<()> {
     let Some(instance) = instance::Instance::start(verifying())? else {
         return Ok(());

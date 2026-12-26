@@ -27,8 +27,9 @@
 |---|---|---|
 | DSH 聊天界面 | 在「插件 → Add plugin」输入 `https://github.com/ste1lifex/dsh-fam-pet` | 当前激活的 DSH 会话 |
 | Windows 桌面 | 在 [Releases](https://github.com/ste1lifex/dsh-fam-pet/releases/latest) 下载 `FemmeSoule-*-win64.zip`，解压后双击 `FemmeSoule.exe`（需要 WebView2）；也可按[桌面版说明](desktop/README.md)从源码构建 | 本机 Codex、DSH，或在两者间自动切换 |
+| macOS 本地体验版 | [Apple Silicon 构建与操作](desktop/README.md#macos-本地体验版) | 透明动画与交互，暂未接入 AI |
 
-只用 Codex 时，无需安装 DSH 或额外的 Codex 插件。桌面版根据本地日志活动判断正在使用的会话，多会话并行时可能与前台标签不同。
+以下桌面联动说明适用于 Windows 版。只用 Codex 时，无需安装 DSH 或额外的 Codex 插件。桌面版根据本地日志活动判断正在使用的会话，多会话并行时可能与前台标签不同。
 
 要跟随 DeepSeek，请在同一台 Windows 电脑、同一用户下启用新版 DSH 插件。只要 DSH 后端和插件仍在运行，关掉浏览器也能继续联动。桌面版启动后，网页里的醺儿会自动收起。单击系统托盘头像可暂时隐藏桌宠，右键选择「退出」后，网页里的醺儿会在几秒内回来。
 
@@ -205,7 +206,7 @@ https://github.com/ste1lifex/dsh-fam-pet
 ├── package.json                 # dsh.bundle.patch + dsh.client.platform=web
 ├── icon.png                     # 插件图标（角色面部）
 ├── locale/{zh,en}.json          # 插件管理里的标题/描述/详情路径
-├── desktop/                     # Windows 桌面版源码、构建脚本与自检
+├── desktop/                     # Windows 桌面版与 macOS 原型、构建脚本与自检
 ├── lib/                         # DSH 宿主逻辑与客户端入口
 │   ├── desktop.js               #   本机桌面版在线探测与状态摘要
 │   ├── index.js                 #   装配：store + events + routes
@@ -277,7 +278,7 @@ python tools/build-pet-assets.py --artbook <画册> --only deal,puke_c   # 只�
 
 ## 已知边界
 
-- DSH 插件只在 **Web 界面**（`shell.overlay`）显示，窄窗口里气泡会翻到她下方。桌面版目前仅验证了 Windows x64。
+- DSH 插件只在 **Web 界面**（`shell.overlay`）显示，窄窗口里气泡会翻到她下方。Windows x64 有正式版，Apple Silicon Mac 提供本地体验版。
 - 动画是 24fps 的竖构图半身，素材底边本来是齐的，界面用一层遮罩柔化；
   大小拉到 220% 会略微发虚（素材 640px 宽）。
 - 不同动作的取景由素材决定，切换时她的「镜头大小」会有变化（游戏本体也是这样）。

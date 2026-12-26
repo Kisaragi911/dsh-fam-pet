@@ -88,6 +88,7 @@ export function createPlayer(opts) {
     p.cancelled = true
     pending = null
     if (p.timer) clearTimeout(p.timer)
+    if (p.frame != null) p.incoming.cancelVideoFrameCallback(p.frame)
     try { p.incoming.removeEventListener('loadeddata', p.onReady) } catch (err) {}
     try { p.incoming.removeEventListener('canplay', p.onReady) } catch (err) {}
   }
@@ -137,7 +138,11 @@ export function createPlayer(opts) {
     incoming.__clip = name
     incoming.__loop = !!loop
     incoming.src = urlOf(clip)
-    try { incoming.currentTime = 0 } catch (err) {}
+    // On WebKit, seeking just after assigning src can invalidate the first frame.
+    const waitForFrame = opts.waitForFrame && incoming.requestVideoFrameCallback
+    if (!waitForFrame) {
+      try { incoming.currentTime = 0 } catch (err) {}
+    }
     const starting = incoming.play()
     if (starting && starting.catch) {
       starting.catch(function (err) {
@@ -162,7 +167,7 @@ export function createPlayer(opts) {
       // 淡出结束后把旧的那层停掉，避免两条流同时解码。
       const old = outgoing
       setTimeout(function () {
-        if (old !== videos[front]) {
+        if (old !== videos[front] && (!pending || old !== pending.incoming)) {
           try { old.pause() } catch (err) {}
         }
       }, FADE_MS + 40)
@@ -170,6 +175,11 @@ export function createPlayer(opts) {
       show()
     }
     pending = item
+    if (waitForFrame) {
+      // loadeddata can precede presentation of the transparent HEVC layer.
+      item.frame = incoming.requestVideoFrameCallback(item.onReady)
+      return true
+    }
     incoming.addEventListener('loadeddata', item.onReady)
     incoming.addEventListener('canplay', item.onReady)
     if (starting && typeof starting.then === 'function') {

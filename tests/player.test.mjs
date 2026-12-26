@@ -61,11 +61,11 @@ const MANIFEST = {
   },
 }
 
-function build() {
+function build(options = {}) {
   const doc = makeDoc()
   globalThis.document = doc.document
   const stage = doc.document.createElement('div')
-  const player = createPlayer({ stage, manifest: MANIFEST, baseUrl: '/x/', version: '1' })
+  const player = createPlayer({ ...options, stage, manifest: MANIFEST, baseUrl: '/x/', version: '1' })
   const videos = doc.created.filter((e) => e.tag === 'video')
   return { player, videos }
 }
@@ -109,5 +109,32 @@ test('首帧事件丢失时，超时也会切过去（兜底）', (t) => {
   assert.notEqual(videos[1].style.opacity, '1')
   t.mock.timers.tick(1000)
   assert.equal(videos[1].style.opacity, '1')
+  player.dispose()
+})
+
+test('等待 WebKit 呈现首帧，取消迟到回调，淡出计时器不暂停复用中的图层', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { player, videos } = build({ waitForFrame: true })
+  let id = 0
+  const cancelled = []
+  const frames = []
+  for (const v of videos) {
+    v.requestVideoFrameCallback = fn => { frames.push(fn); return id++ }
+    v.cancelVideoFrameCallback = token => cancelled.push(token)
+  }
+  player.play('lean')
+  videos[1].dispatch('loadeddata')
+  assert.notEqual(videos[1].style.opacity, '1')
+  frames[0]()
+  player.play('deal')
+  player.play('puke')
+  assert.deepEqual(cancelled, [1])
+  frames[1]()
+  t.mock.timers.tick(160)
+  assert.equal(videos[0].pauses, undefined)
+  assert.equal(player.video, videos[1])
+  frames[2]()
+  assert.equal(player.video, videos[0])
+  assert.equal(videos[0].style.opacity, '1')
   player.dispose()
 })

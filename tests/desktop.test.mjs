@@ -56,7 +56,7 @@ test('在线状态下探测失败会小步重试，不会立刻判定桌面版�
   let clock = 1000
   const connect = scriptedConnect(['greeting', 'fail', 'greeting'])
   const probe = createDesktopProbe({
-    connect,
+    platform: 'win32', connect,
     now: function () { return clock },
     sleep: async function () { clock += 40 },
     retryBudgetMs: 300,
@@ -71,7 +71,7 @@ test('短暂失败在宽限期内仍算在线，超过宽限才恢复 DSH', asyn
   let clock = 1000
   const connect = scriptedConnect(['greeting', 'fail', 'fail'])
   const probe = createDesktopProbe({
-    connect,
+    platform: 'win32', connect,
     now: function () { return clock },
     sleep: async function () { clock += 40 },
     retryBudgetMs: 0,
@@ -86,8 +86,14 @@ test('短暂失败在宽限期内仍算在线，超过宽限才恢复 DSH', asyn
 
 test('并发轮询共用同一次探测，不会互相挤掉管道', async () => {
   const connect = scriptedConnect(['greeting'])
-  const probe = createDesktopProbe({ connect })
+  const probe = createDesktopProbe({ platform: 'win32', connect })
   const [a, b, c] = await Promise.all([probe.active(SNAP), probe.active(SNAP), probe.active(SNAP)])
   assert.deepEqual([a, b, c], [true, true, true])
   assert.equal(connect.calls.length, 1, '三个并发请求只应发起一次探测')
+})
+
+test('macOS 体验版不使用 Windows 命名管道', async () => {
+  const connect = scriptedConnect(['greeting'])
+  assert.equal(await createDesktopProbe({ platform: 'darwin', connect }).active(SNAP), false)
+  assert.equal(connect.calls.length, 0)
 })

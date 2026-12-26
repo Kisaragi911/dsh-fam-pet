@@ -7,12 +7,13 @@ import { settings, loadSettings, saveSettings } from '../assets/src/core/setting
 import { createSfx } from '../assets/src/core/sfx.js'
 import { buildHitMask } from '../assets/src/render/hit-test.js'
 import { drunkLevel, drunkStage } from '../assets/src/shared/protocol.js'
-import { INTERACT_BY_LEVEL } from '../assets/src/pet/lines.js'
+import { BUILTIN, INTERACT_BY_LEVEL } from '../assets/src/pet/lines.js'
 import { pick } from '../assets/src/core/env.js'
 import { createScoot } from '../assets/src/core/scoot.js'
 import manifest from '../assets/src/pet/manifest.json'
 import { createDialogueEditor } from './dialogues.js'
 import { addLoginSwitch } from './startup.js'
+import { verifyMac } from './macos/verify.js'
 import { verify } from './verify.js'
 import { createFollower, sources } from './follow.js'
 import { checkRelease } from '../assets/src/shared/updates.js'
@@ -32,16 +33,40 @@ const usage = () => summaries
 const bubble = createBubble({ anchorRect, settings, usage })
 const sfx = createSfx(() => settings)
 let percent = null
-let status = '等待 Codex 会话'
+let status = MAC_PILOT ? '本地待机' : '等待 Codex 会话'
+if (MAC_PILOT) {
+  document.title = '梵·醺儿'
+  for (const clip of Object.values(manifest.clips)) clip.file = clip.file.replace(/\.webm$/, '.mov')
+}
 let failure = null
 const player = createPlayer({
-  stage: pet, manifest, baseUrl: './pet/',
+  stage: pet, manifest, waitForFrame: MAC_PILOT, baseUrl: './pet/',
   onEnd: () => machine.onClipEnd(),
   onFail: () => {
     failure = '动画解码失败，已显示静态图'
     showStatus()
   },
 })
+if (MAC_PILOT) {
+  // WKWebView can reject autoplay in Low Power Mode. Only retry a muted,
+  // visible clip, never a layer that has already faded out.
+  window.addEventListener('fam-play-current', () => {
+    const v = [...pet.querySelectorAll('video')].find(video => video.__clip === player.name)
+    if (!suspended && v?.muted && v.paused && !v.ended && v.readyState >= 2) {
+      v.play().catch(() => { failure = '请点击角色开始播放'; showStatus() })
+    }
+  })
+  pet.addEventListener('canplay', event => {
+    if (event.target.paused && !suspended) invoke('play_current')
+  }, true)
+  window.addEventListener('fam-drag-end', settleAfterDrag)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      down = null
+      pauseRendering()
+    } else resumeRendering()
+  })
+}
 const machine = createMachine({
   player, manifest, getDrunkLevel: () => drunkLevel(percent), getContextPercent: () => percent,
 })
@@ -118,9 +143,10 @@ function resumeRendering() {
   if (!suspended) return
   suspended = false
   resumed = true
-  if (testing) machine.refreshContextLook()
+  if (testing || MAC_PILOT) machine.refreshContextLook()
   else poll()
   player.resume()
+  if (MAC_PILOT) invoke('play_current')
 }
 window.addEventListener('fam-pause', pauseRendering)
 window.addEventListener('fam-resume', resumeRendering)
@@ -138,11 +164,11 @@ window.addEventListener('fam-home', async () => {
 let mask, flippedMask, offset = 0, onRight = true, flipped = false
 let testing = false, resetting = false
 const panel = createPanel({
-  getSettings: () => settings, anchorRect, usage, desktop: true,
+  getSettings: () => settings, anchorRect, usage: MAC_PILOT ? null : usage, desktop: true,
   titleNote: status,
-  sourceLabels: sources,
-  hint: '自动跟随正在工作的应用 · 设置自动保存',
-  onLines: () => dialogues.open(),
+  sourceLabels: MAC_PILOT ? null : sources,
+  hint: MAC_PILOT ? 'macOS 体验版 · 设置自动保存' : '自动跟随正在工作的应用 · 设置自动保存',
+  onLines: MAC_PILOT ? null : () => dialogues.open(),
   onChange(patch) {
     Object.assign(settings, patch)
     if (patch.source) {
@@ -170,7 +196,7 @@ const panel = createPanel({
   },
   onExit: () => invoke('quit'),
   onClose() {
-    dialogues.hide()
+    dialogues.hide?.()
     if (resetting || dimensionsChanged) arrange(resetting)
     else updateRegions()
     dimensionsChanged = false
@@ -178,35 +204,38 @@ const panel = createPanel({
   },
 })
 
-const dialogues = createDialogueEditor(panel.element, invoke)
-const refreshStartup = addLoginSwitch(panel.element, invoke)
-const updates = document.createElement('div')
-updates.className = 'updates'
-updates.innerHTML = '<span></span><button>检查更新</button><button>发布页</button><output aria-live="polite"></output>'
-updates.querySelector('span').textContent = 'v' + version
-panel.element.append(updates)
-const [check, release] = updates.querySelectorAll('button')
-const message = updates.querySelector('output')
-async function checkUpdates() {
-  updates.scrollIntoView({ block: 'nearest' })
-  if (check.disabled) return
-  check.disabled = true
-  message.textContent = '正在查询 GitHub…'
-  try {
-    message.textContent = await checkRelease(version)
-  } catch {
-    message.textContent = '检查失败，请稍后重试或查看发布页'
-  } finally {
-    check.disabled = false
-    if (panel.isOpen) updates.scrollIntoView({ block: 'nearest' })
+if (MAC_PILOT) panel.element.querySelector('[aria-label="移动彩蛋"]').closest('.row').remove()
+const dialogues = MAC_PILOT ? { pool: key => BUILTIN[key] } : createDialogueEditor(panel.element, invoke)
+const refreshStartup = MAC_PILOT ? () => {} : addLoginSwitch(panel.element, invoke)
+if (!MAC_PILOT) {
+  const updates = document.createElement('div')
+  updates.className = 'updates'
+  updates.innerHTML = '<span></span><button>检查更新</button><button>发布页</button><output aria-live="polite"></output>'
+  updates.querySelector('span').textContent = 'v' + version
+  panel.element.append(updates)
+  const [check, release] = updates.querySelectorAll('button')
+  const message = updates.querySelector('output')
+  async function checkUpdates() {
+    updates.scrollIntoView({ block: 'nearest' })
+    if (check.disabled) return
+    check.disabled = true
+    message.textContent = '正在查询 GitHub…'
+    try {
+      message.textContent = await checkRelease(version)
+    } catch {
+      message.textContent = '检查失败，请稍后重试或查看发布页'
+    } finally {
+      check.disabled = false
+      if (panel.isOpen) updates.scrollIntoView({ block: 'nearest' })
+    }
   }
+  check.onclick = checkUpdates
+  release.onclick = () => invoke('open_release').catch(() => { message.textContent = '无法打开浏览器' })
+  window.addEventListener('fam-updates', async () => {
+    await toggleMenu(true)
+    checkUpdates()
+  })
 }
-check.onclick = checkUpdates
-release.onclick = () => invoke('open_release').catch(() => { message.textContent = '无法打开浏览器' })
-window.addEventListener('fam-updates', async () => {
-  await toggleMenu(true)
-  checkUpdates()
-})
 
 function paint() {
   flipped = settings.mirror === 'always' || (settings.mirror === 'auto' && onRight)
@@ -337,7 +366,7 @@ function settleAfterDrag() {
 pet.onpointerdown = event => {
   if (event.button !== 0) return
   down = { x: event.screenX, y: event.screenY }
-  pet.setPointerCapture(event.pointerId)
+  if (!MAC_PILOT || event.isTrusted) pet.setPointerCapture(event.pointerId)
 }
 pet.onpointermove = async event => {
   if (!down || !(event.buttons & 1)) return
@@ -346,7 +375,11 @@ pet.onpointermove = async event => {
   pet.releasePointerCapture(event.pointerId)
   // Finish re-anchoring before Windows takes over the drag.
   if (trip) await stopScoot()
-  if (!suspended) invoke('drag').then(settleAfterDrag)
+  if (!suspended) {
+    clearTimeout(settleTimer)
+    await invoke('drag')
+    if (!MAC_PILOT) settleAfterDrag()
+  }
 }
 pet.onpointercancel = pet.onlostpointercapture = () => { down = null }
 pet.onpointerup = event => {
@@ -359,11 +392,11 @@ document.oncontextmenu = event => {
   toggleMenu(!panel.isOpen)
 }
 document.onkeydown = event => {
-  if (event.key === 'Escape' && !event.isComposing && !dialogues.back()) toggleMenu(false)
+  if (event.key === 'Escape' && !event.isComposing && !dialogues.back?.()) toggleMenu(false)
 }
 
 async function start() {
-  await dialogues.load()
+  if (!MAC_PILOT) await dialogues.load()
   const shape = await buildHitMask('./pet/' + manifest.poster)
   mask = Array.from({ length: 64 * 52 }, (_, i) =>
     Number(shape.hit((i % 64 + 0.5) / 64, (Math.floor(i / 64) + 0.5) / 52)))
@@ -371,16 +404,20 @@ async function start() {
   await arrange(true)
   window.addEventListener('resize', () => trip ? stopScoot() : paint())
   await invoke('topmost', { enabled: settings.topmost })
-  const [snapshot, dsh] = await invoke('sample')
-  samplePair([snapshot, dsh])
+  let snapshot
+  if (!MAC_PILOT) {
+    const pair = await invoke('sample')
+    snapshot = pair[0]
+    samplePair(pair)
+  }
   machine.start()
   testing = await invoke('ready')
   if (testing) {
-    const result = await verify({ player, machine, manifest, apply, snapshot, mask, toggleMenu, bubble, panel, samplePair, settings, interact })
+    const result = await (MAC_PILOT ? verifyMac : verify)({ player, machine, manifest, apply, snapshot, mask, toggleMenu, bubble, panel, samplePair, settings, interact })
     await invoke('report', { result })
     return
   }
-  pollTimer = setTimeout(poll, 1000)
+  if (!MAC_PILOT) pollTimer = setTimeout(poll, 1000)
   machine.fire('bow')
   say('idle')
 }

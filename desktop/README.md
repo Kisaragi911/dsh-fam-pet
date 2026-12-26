@@ -1,4 +1,45 @@
-# 梵·醺儿 · Windows 桌面版
+# 梵·醺儿 · 桌面版
+
+## macOS 本地体验版
+
+第一阶段只验证 Apple Silicon 上的窗口、动画和交互。双击 `dist/Femme Soule.app`。首次启动在屏幕右下角，单击角色互动，按住拖动，右键打开设置。菜单栏头像可打开设置、归位或退出，面板里也有「退出」。设置保存在当前用户的 WKWebView 本地存储中，位置暂不保存。
+
+- 使用 Tauri 2、系统 WKWebView 和 AppKit。窗口采用无边框、无阴影、不可成为键盘焦点窗口的配置，默认置顶。AppKit 鼠标和屏幕坐标都按逻辑点计算，命中区取自 64 × 52 的海报轮廓。动画伸出轮廓的部分可能点不到，快速移入后立刻点击也可能错过。
+- 体验版使用内置台词，不读取 Codex 会话、不连接 DSH、不注册登录项、不检查更新。系统菜单栏模式不需要辅助功能、屏幕录制或完全磁盘访问权限。页面不可见时尝试暂停，尚未实现 Windows 版的独立全屏检测。
+- 签名仅用于本机开发，未公证。不要为运行体验版关闭系统安全保护。角色、海报、图标及本机生成的影片都受 [素材声明](../NOTICE.md) 约束，请勿分发。
+
+### 在 Apple Silicon Mac 上构建
+
+在仓库根目录使用原生 arm64 终端。准备 Apple Command Line Tools、Node.js、npm、Rust stable 和带 libvpx-vp9 的 FFmpeg。可通过环境变量 `FFMPEG` 指定可执行文件的绝对路径。没有 FFmpeg 时可在本地构建目录用 Python 安装。
+
+```sh
+npm install --no-package-lock
+# 仅在缺少 FFmpeg 时执行以下三行
+python3 -m venv desktop/target/mac-tools
+source desktop/target/mac-tools/bin/activate
+python3 -m pip install imageio-ffmpeg==0.6.0
+
+bash desktop/macos/build.sh
+open -g "dist/Femme Soule.app"
+```
+
+构建脚本调用共享的 `desktop/build.mjs`。本机 WKWebView 在播放原始 VP9 WebM 时丢失 Alpha，直接用 FFmpeg 封装的 HEVC 样片也未通过解码测试。Mac 构建改用 FFmpeg 的 libvpx 解出 BGRA，再由 AVAssetWriter 编码 [HEVC with Alpha](https://developer.apple.com/videos/play/wwdc2019/506/)。除系统框架外，转换工具只在构建时使用。缓存写入 `desktop/target/mac-media/`，输入或编码脚本变动后重新生成。Windows 和 DSH 继续使用原始 WebM。勿提交生成的影片、图标、应用包及构建缓存。
+
+### 验证
+
+先退出普通模式的桌宠，再从仓库根目录执行以下命令。自检会短暂显示桌宠并自动退出。
+
+```sh
+npm test
+"$HOME/.cargo/bin/cargo" test --release --locked --manifest-path desktop/Cargo.toml
+"dist/Femme Soule.app/Contents/MacOS/femme-soule" --verify
+```
+
+检查 `WEBVIEW_TEST` 中的 `ok`、`decoded`、`problems`、`blanks` 和 `fps`。自检在真实 WKWebView 中逐段读取像素，统计双层切换、待机循环、互动结束和菜单位置，同时检查 AppKit 窗口状态。输入使用页面事件和测试坐标，不移动系统鼠标。切换采样检查图层透明度和解码状态，不能排除每一次显示器合成闪烁。实际点击穿透、跨屏拖动、休眠唤醒、切换空间及全屏应用仍需手动验证。
+
+---
+
+## Windows 桌面版
 
 桌面版使用 Tauri 2 + WebView2，已在 Windows x64 验证。一般使用不需要自己编译：从 [Releases](https://github.com/ste1lifex/dsh-fam-pet/releases/latest) 下载 `FemmeSoule-*-win64.zip`，解压后双击 `FemmeSoule.exe` 即可。需要从源码构建时见[构建步骤](#从仓库根目录构建)。素材使用范围见 [NOTICE.md](../NOTICE.md)。
 

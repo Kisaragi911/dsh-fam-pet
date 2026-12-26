@@ -1,22 +1,36 @@
 import { build } from 'esbuild'
-import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync, rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { BUBBLE_CSS } from '../assets/src/ui/bubble.js'
 import { PANEL_CSS } from '../assets/src/ui/panel.js'
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)))
+const mac = process.platform === 'darwin'
+// Never bundle stale video formats from an earlier platform build.
+rmSync('web/pet', { recursive: true, force: true })
 mkdirSync('web/pet', { recursive: true })
 mkdirSync('icons', { recursive: true })
 const manifest = JSON.parse(readFileSync('../assets/src/pet/manifest.json', 'utf8'))
-for (const file of [manifest.poster, ...Object.values(manifest.clips).map(c => c.file)]) {
-  copyFileSync('../assets/pet/' + file, 'web/pet/' + file)
+copyFileSync('../assets/pet/' + manifest.poster, 'web/pet/' + manifest.poster)
+if (mac) {
+  const { prepareMovies } = await import('./macos/assets.mjs')
+  prepareMovies(manifest)
+  copyFileSync('../icon.png', 'icons/icon.png')
+} else {
+  for (const { file } of Object.values(manifest.clips)) {
+    copyFileSync('../assets/pet/' + file, 'web/pet/' + file)
+  }
 }
 copyFileSync('index.html', 'web/index.html')
 // WebView2's CSP only allows the Tauri-nonced inline styles or same-origin files.
 writeFileSync('web/bubble.css', BUBBLE_CSS + readFileSync('bubble.css', 'utf8'))
 writeFileSync('web/panel.css', PANEL_CSS + readFileSync('panel.css', 'utf8'))
-await build({ absWorkingDir: process.cwd(), entryPoints: ['./app.js'], bundle: true, outfile: 'web/app.js', target: 'chrome105' })
+await build({
+  absWorkingDir: process.cwd(), entryPoints: ['./app.js'], bundle: true, outfile: 'web/app.js',
+  target: mac ? 'safari16' : 'chrome105', define: { MAC_PILOT: JSON.stringify(mac) },
+})
+if (mac) process.exit(0)
 
 // Windows ICO：优先用 tools/build-icon.py 生成 16/24/32/48/64/128/256 多尺寸，
 // 任务栏才不会被 256 单档平滑成糊图；没有 Python 时退回单尺寸容器。

@@ -1,0 +1,14 @@
+{
+  "identifier": "com.ste1lifex.fam-pet.macos",
+  "app": {
+    "windows": [{
+      "title": "梵·醺儿", "create": false,
+      "width": 360, "height": 430,
+      "transparent": true, "decorations": false, "shadow": false,
+      "alwaysOnTop": true, "resizable": false, "visible": false,
+      "focus": false, "focusable": false, "acceptFirstMouse": true,
+      "minimizable": false, "maximizable": false
+    }]
+  },
+  "bundle": { "icon": ["icons/icon.png"] }
+}
