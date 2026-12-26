@@ -18,6 +18,7 @@ time = { version = "0.3", features = ["parsing"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri = { version = "2", features = ["macos-private-api"] }
+libc = "0.2"
 objc2 = "0.6"
 block2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSEvent", "NSScreen", "NSWindow"] }

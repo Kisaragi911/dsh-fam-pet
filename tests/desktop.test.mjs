@@ -94,6 +94,38 @@ test('并发轮询共用同一次探测，不会互相挤掉管道', async () =>
 
 test('macOS 体验版不使用 Windows 命名管道', async () => {
   const connect = scriptedConnect(['greeting'])
-  assert.equal(await createDesktopProbe({ platform: 'darwin', connect }).active(SNAP), false)
+  assert.equal(await createDesktopProbe({ platform: 'darwin', home: '/nonexistent/fam-test', connect }).active(SNAP), false)
   assert.equal(connect.calls.length, 0)
+})
+
+test('macOS only sends to a private, user-owned desktop socket', { skip: process.platform !== 'darwin' }, async t => {
+  const { chmod, mkdir, mkdtemp, rm, symlink, unlink } = await import('node:fs/promises')
+  const { macSupport } = await import('../lib/macos.js')
+  const home = await mkdtemp('/private/tmp/fam-')
+  const dir = macSupport(home) + '/FemmeSoule'
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  const file = dir + '/desktop.sock'
+  const server = createServer()
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    await rm(home, { recursive: true })
+  })
+  server.listen(file)
+  await once(server, 'listening')
+  const active = () => createDesktopProbe({ platform: 'darwin', home }).active(SNAP)
+  await chmod(file, 0o666)
+  assert.equal(await active(), false)
+  await chmod(file, 0o600)
+  await chmod(dir, 0o755)
+  assert.equal(await active(), false)
+  await chmod(dir, 0o700)
+  const packet = new Promise(resolve => server.once('connection', socket => {
+    socket.write('fam-pet/1\n')
+    socket.once('data', bytes => { resolve(JSON.parse(bytes)); socket.end() })
+  }))
+  assert.equal(await active(), true)
+  assert.deepEqual(await packet, SNAP)
+  await unlink(file)
+  await symlink('missing', file)
+  assert.equal(await active(), false)
 })

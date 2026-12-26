@@ -2,11 +2,25 @@
 
 ## macOS 本地体验版
 
-Apple Silicon 体验版已支持本机 Codex 联动。双击 `dist/Femme Soule.app`。首次启动在屏幕右下角，单击角色互动，按住拖动，右键打开设置。菜单栏头像可打开设置、归位或退出，面板里也有「退出」。设置保存在当前用户的 WKWebView 本地存储中，位置暂不保存。
+Apple Silicon 体验版支持 Codex 和 DSH 双平台联动。双击 `dist/Femme Soule.app`。首次启动在屏幕右下角，单击角色互动，按住拖动，右键打开设置。菜单栏头像可打开设置、归位或退出，面板里也有「退出」。设置保存在当前用户的 WKWebView 本地存储中，位置暂不保存。
 
-- 使用 Tauri 2、系统 WKWebView 和 AppKit。窗口采用无边框、无阴影、不可成为键盘焦点窗口的配置，默认置顶。AppKit 鼠标和屏幕坐标都按逻辑点计算，命中区取自 64 × 52 的海报轮廓。动画伸出轮廓的部分可能点不到，快速移入后立刻点击也可能错过。
-- 体验版使用内置台词，不连接 DSH、不注册登录项、不检查更新。系统菜单栏模式不需要辅助功能、屏幕录制或完全磁盘访问权限。页面不可见时尝试暂停，尚未实现 Windows 版的独立全屏检测。
+- 使用 Tauri 2、系统 WKWebView 和 AppKit。窗口无边框、无阴影，默认置顶。仅在打开台词编辑器时允许键盘输入。AppKit 鼠标和屏幕坐标都按逻辑点计算，命中区取自 64 × 52 的海报轮廓。动画伸出轮廓的部分可能点不到，快速移入后立刻点击也可能错过。
+- 体验版不注册登录项、不检查更新。系统菜单栏模式不需要辅助功能、屏幕录制或完全磁盘访问权限。页面不可见时尝试暂停，尚未实现 Windows 版的独立全屏检测。
 - 签名仅用于本机开发，未公证。不要为运行体验版关闭系统安全保护。角色、海报、图标及本机生成的影片都受 [素材声明](../NOTICE.md) 约束，请勿分发。
+
+### 在 Mac 上跟随 DSH
+
+1. 在同一个 macOS 用户下，给正在使用的 DSH 配置安装**本分支**的[本地插件](../README.md#安装-dsh-插件)。使用 DeepSeek Harness 桌面应用时，默认配置目录是 `~/.dsh/profiles/desktop`，单独启动 `dsh web` 时是 `~/.dsh/profiles/web`。建议只启用一个后端，多个后端会轮流更新同一个状态。
+2. 双指点按桌宠，在「状态跟随」选择「自动」「DeepSeek」或「Codex」。自动模式优先跟随正在工作的一端。手动锁定后另一端的摘要仍可见，断开时会等待选中的来源。DSH 的工作状态、工具、报错、完成、中断、压缩和用量变化会触发相应动作。
+3. 桌面版启动后，DSH 页面里的角色会收起并暂停播放。菜单栏选择「退出」后，页面通常会在几秒内恢复。长时间位于后台的页面可能要等到下次轮询。
+
+页面关闭后，只要 DSH 后端和插件仍在运行，插件就会每两秒发送摘要。桌面版连续 12 秒未收到心跳后显示未连接。会话标题和上下文百分比来自页面。后端可以沿用同一会话最后报告的值，发生用量变化或压缩后会清除旧百分比，等页面下次更新。通信使用本机 Unix 域套接字，权限和数据范围见[隐私说明](../NOTICE.md#53-macos-本地体验版)。
+
+### 在 Mac 上同步台词
+
+双指点按桌宠 → 台词库，选分类编辑，一行一句，保存后下一次气泡生效。DSH 一侧位于「设置 → 梵·醺儿 → 台词库」。先保存并发送整本台词，另一端选择接收，核对变化后再确认覆盖。两端无需同时运行。
+
+在访达按 ⇧⌘G，输入 `~/Library/Application Support/FemmeSoule/`。自定义台词为 `lines.json`，手动导出为 `lines-export.json`，交换副本在 `Exchange/` 下。更新应用包不影响这些文件。
 
 ### 在 Mac 上跟随 Codex
 
@@ -36,6 +50,8 @@ open -g "dist/Femme Soule.app"
 构建脚本调用共享的 `desktop/build.mjs`。本机 WKWebView 在播放原始 VP9 WebM 时丢失 Alpha，直接用 FFmpeg 封装的 HEVC 样片也未通过解码测试。Mac 构建改用 FFmpeg 的 libvpx 解出 BGRA，再由 AVAssetWriter 编码 [HEVC with Alpha](https://developer.apple.com/videos/play/wwdc2019/506/)。除系统框架外，转换工具只在构建时使用。缓存写入 `desktop/target/mac-media/`，输入或编码脚本变动后重新生成。Windows 和 DSH 继续使用原始 WebM。勿提交生成的影片、图标、应用包及构建缓存。
 
 ### 验证
+
+普通自检不接管 DSH。测试真实 DSH 时，先启用本分支插件并退出常规桌宠，再运行 `"dist/Femme Soule.app/Contents/MacOS/femme-soule" --verify --verify-dsh`。这会短暂接管 DSH，只有实际收到心跳才会通过。`liveDSH` 表示真实连接，`followDSH` 和 `library` 分别验证模拟来源切换与台词编辑器。自检不发起模型请求，不写入台词。
 
 Mac 编码前需要将 RGB 乘以 Alpha，避免半透明发梢和轮廓在深色背景上出现亮点。构建后执行 `node desktop/macos/check-alpha.mjs`，检查各片段首帧的半透明区域。使用上述 Python 虚拟环境时，先执行 `export FFMPEG="$(desktop/target/mac-tools/bin/python3 -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')"`。
 

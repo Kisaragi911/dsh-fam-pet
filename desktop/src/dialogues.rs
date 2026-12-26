@@ -1,12 +1,14 @@
+#[cfg(any(windows, test))]
+use std::env;
 use std::{
-    env, fs,
+    fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
 const LIMIT: u64 = 1024 * 1024;
 
-#[cfg(not(test))]
+#[cfg(all(windows, not(test)))]
 fn beside(name: &str) -> Result<PathBuf, String> {
     let exe = env::current_exe().map_err(|_| "无法定位程序目录")?;
     Ok(exe.with_file_name(name))
@@ -17,6 +19,24 @@ fn beside(name: &str) -> Result<PathBuf, String> {
     Ok(env::temp_dir().join(format!("fam-test-{}-{name}", std::process::id())))
 }
 
+#[cfg(all(target_os = "macos", not(test)))]
+fn beside(name: &str) -> Result<PathBuf, String> {
+    crate::presence::macos::support()
+        .map(|dir| dir.join(name))
+        .map_err(|_| "无法访问本机台词目录".into())
+}
+
+#[cfg(target_os = "macos")]
+fn exchange(name: &str) -> Result<PathBuf, String> {
+    use crate::presence::macos::{private_dir, support};
+    let dir = support()
+        .map_err(|_| "无法访问本机台词目录")?
+        .join("Exchange");
+    private_dir(&dir).map_err(|_| "无法访问本机同步目录")?;
+    Ok(dir.join(name))
+}
+
+#[cfg(windows)]
 fn exchange(name: &str) -> Result<PathBuf, String> {
     let base = env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -26,11 +46,21 @@ fn exchange(name: &str) -> Result<PathBuf, String> {
 }
 
 fn read(path: &Path) -> Result<Option<String>, String> {
-    let file = match fs::File::open(path) {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = match options.open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err("无法读取台词文件，请检查权限".into()),
     };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err("无效的台词文件".into());
+    }
     let mut data = String::new();
     file.take(LIMIT + 1)
         .read_to_string(&mut data)
@@ -43,7 +73,14 @@ fn read(path: &Path) -> Result<Option<String>, String> {
 
 fn replace(path: &Path, text: &str) -> io::Result<()> {
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let mut file = fs::File::create_new(&tmp)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp)?;
     let result = file
         .write_all(text.as_bytes())
         .and_then(|_| file.sync_all());
@@ -117,6 +154,7 @@ fn exchange_with_dsh_in_isolated_directory() {
     let node = |script: &str| {
         let status = std::process::Command::new("node")
             .env("LOCALAPPDATA", &dir)
+            .env("HOME", &dir)
             .args(["--input-type=module", "-e", script])
             .status()
             .unwrap();
@@ -129,7 +167,11 @@ fn exchange_with_dsh_in_isolated_directory() {
         await exchangeDialogues('sendLines', {...BUILTIN, idle: ['插件发送']})
     "#,
     );
-    let folder = dir.join("FemmeSoule").join("Exchange");
+    #[cfg(windows)]
+    let base = dir.clone();
+    #[cfg(target_os = "macos")]
+    let base = dir.join("Library/Application Support");
+    let folder = base.join("FemmeSoule").join("Exchange");
     let incoming = folder.join("dsh.json");
     let outgoing = folder.join("desktop.json");
     let data = read(&incoming).unwrap().unwrap();
@@ -145,6 +187,11 @@ fn exchange_with_dsh_in_isolated_directory() {
     fs::remove_file(incoming).unwrap();
     fs::remove_file(outgoing).unwrap();
     fs::remove_dir(folder).unwrap();
-    fs::remove_dir(dir.join("FemmeSoule")).unwrap();
+    fs::remove_dir(base.join("FemmeSoule")).unwrap();
+    #[cfg(target_os = "macos")]
+    {
+        fs::remove_dir(base).unwrap();
+        fs::remove_dir(dir.join("Library")).unwrap();
+    }
     fs::remove_dir(dir).unwrap();
 }

@@ -9,7 +9,6 @@ fn main() {
 }
 
 mod codex;
-#[cfg(windows)]
 mod dialogues;
 #[cfg(windows)]
 mod drag;
@@ -17,7 +16,6 @@ mod drag;
 mod fullscreen;
 #[cfg(windows)]
 mod instance;
-#[cfg(windows)]
 mod presence;
 #[cfg(windows)]
 mod startup;
@@ -39,7 +37,6 @@ fn verifying() -> bool {
     std::env::args().any(|s| s == "--verify")
 }
 
-#[cfg(windows)]
 #[tauri::command]
 async fn sample(
     monitor: tauri::State<'_, Mutex<codex::Monitor>>,

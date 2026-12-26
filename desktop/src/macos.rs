@@ -1,6 +1,10 @@
 //! The pilot uses AppKit points throughout. A flipped global screen coordinate
 //! computed from one monitor's backing scale breaks on mixed-DPI desktops.
-use crate::{codex, verifying, Region};
+use crate::{
+    codex, dialogues,
+    presence::{self, macos::Endpoint},
+    verifying, Region,
+};
 use block2::RcBlock;
 use objc2::{rc::Retained, MainThreadMarker};
 use objc2_app_kit::{NSEvent, NSScreen, NSWindow, NSWindowCollectionBehavior as Behavior};
@@ -12,12 +16,20 @@ use tauri::{
     Manager, WebviewWindow,
 };
 
+// Only the explicit editor can become key. Return to click-through pet
+// behavior as soon as the user leaves it.
 #[tauri::command]
-async fn sample(
-    monitor: tauri::State<'_, Mutex<codex::Monitor>>,
-) -> Result<(Option<codex::Snapshot>, ()), ()> {
-    // Same [Codex, DSH] shape as Windows. No DSH transport in this phase.
-    Ok((monitor.lock().map_err(|_| ())?.poll(), ()))
+fn edit_focus(window: WebviewWindow, enabled: bool) -> tauri::Result<bool> {
+    let win = native(&window)?;
+    window.set_focusable(enabled)?;
+    if enabled {
+        if !verifying() {
+            window.set_focus()?;
+        }
+    } else if win.isKeyWindow() {
+        win.resignKeyWindow();
+    }
+    Ok(win.canBecomeKeyWindow())
 }
 
 fn native(window: &WebviewWindow) -> tauri::Result<Retained<NSWindow>> {
@@ -235,7 +247,9 @@ fn report(window: WebviewWindow, mut result: serde_json::Value) {
             .into();
         result["tray"] = window.app_handle().tray_by_id("pet").is_some().into();
     }
+    let check_dsh = std::env::args().any(|arg| arg == "--verify-dsh");
     let ok = result["ok"] == true
+        && (!check_dsh || result["liveDSH"] == true)
         && result["transparent"] == true
         && result["key"] == false
         && result["tray"] == true;
@@ -277,6 +291,7 @@ pub fn run() {
         .manage(Mutex::new(Vec::<Region>::new()))
         .manage(Mutex::new(Pointer::default()))
         .manage(Mutex::new(codex::Monitor::new()))
+        .manage(presence::Feed::default())
         .setup(|app| {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let window =
@@ -288,6 +303,22 @@ pub fn run() {
                 Behavior::CanJoinAllSpaces | Behavior::FullScreenNone | Behavior::IgnoresCycle,
             );
             menu(&window)?;
+            if !verifying() || std::env::args().any(|arg| arg == "--verify-dsh") {
+                match Endpoint::start(app.state::<presence::Feed>().inner().clone()) {
+                    Ok(endpoint) => {
+                        app.manage(endpoint);
+                    }
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::AddrInUse
+                        ) =>
+                    {
+                        app.handle().exit(if verifying() { 1 } else { 0 });
+                    }
+                    Err(e) => eprintln!("DSH connection unavailable: {}", e.kind()),
+                }
+            }
             if verifying() {
                 let handle = app.handle().clone();
                 thread::spawn(move || {
@@ -305,13 +336,23 @@ pub fn run() {
             report,
             play_current,
             verify_input,
-            sample,
+            crate::sample,
+            dialogues::read_lines,
+            dialogues::write_lines,
+            edit_focus,
             crate::regions,
             crate::topmost,
             crate::quit
         ])
-        .run(tauri::generate_context!())
-        .expect("Cannot start WKWebView");
+        .build(tauri::generate_context!())
+        .expect("Cannot start WKWebView")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(endpoint) = app.try_state::<Endpoint>() {
+                    endpoint.cleanup();
+                }
+            }
+        });
 }
 
 #[cfg(test)]

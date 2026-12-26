@@ -2,6 +2,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 export async function verifyMac({ player, machine, manifest, mask, panel, settings, samplePair, bubble }) {
   const invoke = window.__TAURI__.core.invoke
+  settings.source = 'auto'
   const [initial] = await invoke('sample')
   const pet = document.getElementById('pet')
   const videos = [...pet.querySelectorAll('video')]
@@ -87,7 +88,7 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
     return [screenX + r.left, screenY + r.bottom, innerWidth, innerHeight].join(',')
   }
   // Keep real session data out of screenshots, reports and test fixtures.
-  const [live] = await invoke('sample')
+  const [live, backend] = await invoke('sample')
   const codex = { connected: !!live, hasTitle: !!live?.title, hasContext: live?.used != null && live.capacity > 0,
     hasWeek: !!live?.week, hasFiveHour: !!live?.fiveHour, running: !!live?.running,
     usageChanged: initial?.total != null && !live?.switched && live?.total > initial.total,
@@ -108,6 +109,24 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
     machine.overlay === 'victory'
   samplePair([{ ...mock, switched: true, running: false, used: 0, action: 'cheer' }, null])
   await wait(() => !machine.overlay && playing('lean'), 'Codex switch')
+  const dsh = { title: '联动测试', percent: 42, tokens: 1000, running: true, ok: 0, fail: 0,
+    errors: 0, end: 0, compact: 0, period: 'valley', today: 2, balance: 3, currency: 'CNY' }
+  samplePair([{ ...mock, running: false }, dsh])
+  const auto = note().includes('DSH') && note().includes('42%') && usage().includes(dsh.title) &&
+    usage().includes(mock.title) && usage().includes('谷时')
+  panel.element.querySelector('[data-value=deepseek]').click()
+  samplePair([{ ...mock, switched: true }, { ...dsh, fail: 1 }])
+  const followDSH = auto && settings.source === 'deepseek' && machine.overlay === 'puke'
+  panel.element.querySelector('[data-value=auto]').click()
+  samplePair([{ ...mock, running: false, used: 0 }, null])
+  await wait(() => playing('lean'), 'Codex fallback')
+  panel.element.querySelector('.acts button').click()
+  const editor = panel.element.querySelector('.line-editor')
+  const canEdit = await invoke('edit_focus', { enabled: true })
+  const library = canEdit && editor.offsetHeight > 0 && editor.querySelector('select').options.length === 21 &&
+    editor.querySelector('textarea').value.length > 0 && editor.querySelector('[data-do=receive]').offsetHeight > 0
+  editor.querySelector('[data-do=back]').click()
+  await sleep(120)
   const box = panel.element.getBoundingClientRect()
   const open = anchor()
   const menu = panel.isOpen && box.width > 0 && box.left >= 0 && box.right <= innerWidth &&
@@ -128,9 +147,9 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
   await wait(() => playing('lean'), 'resume')
   const lowered = await invoke('topmost', { enabled: false })
   const raised = await invoke('topmost', { enabled: true })
-  const ok = weekOnly && both && compact && input && paused && menu && stationary && !lowered && raised && ended.includes(action) && loops > 0 &&
+  const ok = followDSH && library && weekOnly && both && compact && input && paused && menu && stationary && !lowered && raised && ended.includes(action) && loops > 0 &&
     layers.size === 2 && !blanks && crossfades > 0 && !problems.length && mask.includes(0) && mask.includes(1)
-  return { ok, codex, weekOnly, both, compact, input, paused, alpha, decoded: Object.keys(manifest.clips).length, problems, layers: layers.size,
+  return { ok, codex, liveDSH: !!backend, followDSH, library, weekOnly, both, compact, input, paused, alpha, decoded: Object.keys(manifest.clips).length, problems, layers: layers.size,
     samples, blanks, gaps, crossfades, fps, loops, action, ended, menu, stationary, before, lowered, raised,
     scale: devicePixelRatio, runtime: navigator.userAgent }
 }

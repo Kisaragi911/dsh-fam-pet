@@ -7,7 +7,7 @@ import { settings, loadSettings, saveSettings } from '../assets/src/core/setting
 import { createSfx } from '../assets/src/core/sfx.js'
 import { buildHitMask } from '../assets/src/render/hit-test.js'
 import { drunkLevel, drunkStage } from '../assets/src/shared/protocol.js'
-import { BUILTIN, INTERACT_BY_LEVEL } from '../assets/src/pet/lines.js'
+import { INTERACT_BY_LEVEL } from '../assets/src/pet/lines.js'
 import { pick } from '../assets/src/core/env.js'
 import { createScoot } from '../assets/src/core/scoot.js'
 import manifest from '../assets/src/pet/manifest.json'
@@ -27,16 +27,17 @@ loadSettings()
 const follow = createFollower()
 const sourceKey = 'fam-desktop-source'
 const storedSource = localStorage.getItem(sourceKey)
-settings.source = MAC_PILOT ? 'codex' : (Object.hasOwn(sources, storedSource) ? storedSource : 'auto')
+settings.source = Object.hasOwn(sources, storedSource) ? storedSource : 'auto'
 const anchorRect = () => pet.getBoundingClientRect()
 let summaries = []
 const usage = () => summaries
 const bubble = createBubble({ anchorRect, settings, usage })
 const sfx = createSfx(() => settings)
 let percent = null
-let status = '等待 Codex 会话'
+let status = '等待连接'
 if (MAC_PILOT) {
   document.title = '梵·醺儿'
+  document.body.classList.add('macos')
   for (const clip of Object.values(manifest.clips)) clip.file = clip.file.replace(/\.webm$/, '.mov')
 }
 let failure = null
@@ -86,7 +87,9 @@ function apply(snapshot, source = null) {
     ? Math.min(100, Math.round(100 * snapshot.used / snapshot.capacity)) : null
   if (MAC_PILOT) {
     const context = percent === null ? '上下文未知' : '上下文 ' + percent + '% · ' + drunkStage(percent).label
-    status = snapshot ? macActivity(snapshot) + ' · ' + context : '等待 Codex 会话'
+    const name = source === 'deepseek' ? 'DSH' : 'Codex'
+    status = snapshot ? name + ' · ' + macActivity(snapshot) + ' · ' + context :
+      (source ? '等待 ' + name : '等待连接')
   } else status = snapshot ? (source ? sources[source] + ' · ' : '') + (snapshot.running ? '工作中' : '待机') + ' · ' +
     (percent === null ? '用量未知' : drunkStage(percent).label + ' ' + percent + '%') :
     (source ? '等待 ' + sources[source] : '等待连接')
@@ -104,10 +107,10 @@ function apply(snapshot, source = null) {
 let pollTimer, revision = 0, suspended = false, resumed = false
 function samplePair(pair) {
   const [codex, dsh] = pair
-  summaries = MAC_PILOT ? [macCodexUsage(codex)] : [codexUsage(codex), deepseekUsage(dsh)]
+  summaries = [MAC_PILOT ? macCodexUsage(codex) : codexUsage(codex), deepseekUsage(dsh)]
   if (panel.isOpen) panel.refreshUsage()
   const result = follow(settings.source, codex, dsh)
-  if (MAC_PILOT && codex?.switched) result.switched = true
+  if (MAC_PILOT && result.source === 'codex' && codex?.switched) result.switched = true
   if ((resumed || result.switched) && result.snapshot) result.snapshot.action = null
   if (result.switched || resumed) {
     stopScoot()
@@ -171,9 +174,9 @@ let testing = false, resetting = false
 const panel = createPanel({
   getSettings: () => settings, anchorRect, usage, desktop: true,
   titleNote: status,
-  sourceLabels: MAC_PILOT ? null : sources,
-  hint: MAC_PILOT ? '跟随本机 Codex · 设置自动保存' : '自动跟随正在工作的应用 · 设置自动保存',
-  onLines: MAC_PILOT ? null : () => dialogues.open(),
+  sourceLabels: sources,
+  hint: '自动跟随正在工作的应用 · 设置自动保存',
+  onLines: () => dialogues.open(),
   onChange(patch) {
     Object.assign(settings, patch)
     if (patch.source) {
@@ -210,7 +213,10 @@ const panel = createPanel({
 })
 
 if (MAC_PILOT) panel.element.querySelector('[aria-label="移动彩蛋"]').closest('.row').remove()
-const dialogues = MAC_PILOT ? { pool: key => BUILTIN[key] } : createDialogueEditor(panel.element, invoke)
+const dialogues = createDialogueEditor(panel.element, invoke, MAC_PILOT ? {
+  folder: '「~/Library/Application Support/FemmeSoule」内',
+  focus: enabled => invoke('edit_focus', { enabled }),
+} : {})
 const refreshStartup = MAC_PILOT ? () => {} : addLoginSwitch(panel.element, invoke)
 if (!MAC_PILOT) {
   const updates = document.createElement('div')
@@ -401,7 +407,7 @@ document.onkeydown = event => {
 }
 
 async function start() {
-  if (!MAC_PILOT) await dialogues.load()
+  await dialogues.load()
   const shape = await buildHitMask('./pet/' + manifest.poster)
   mask = Array.from({ length: 64 * 52 }, (_, i) =>
     Number(shape.hit((i % 64 + 0.5) / 64, (Math.floor(i / 64) + 0.5) / 52)))

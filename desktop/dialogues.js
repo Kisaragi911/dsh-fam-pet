@@ -3,7 +3,7 @@ import { MAX_BYTES, parsePools, planImport, readPools } from '../assets/src/shar
 
 const serialize = pools => JSON.stringify(pools, null, 2) + '\n'
 
-export function createDialogueEditor(root, invoke) {
+export function createDialogueEditor(root, invoke, { folder = 'EXE 旁', focus } = {}) {
   const page = document.createElement('section')
   page.className = 'line-editor'
   page.innerHTML = `
@@ -56,7 +56,7 @@ export function createDialogueEditor(root, invoke) {
       previous = raw
       problem = ''
       fill()
-      show(raw === null ? '正在使用内置台词。保存后会在 EXE 旁创建 lines.json。' : '已加载 EXE 旁的 lines.json')
+      show(raw === null ? `正在使用内置台词。保存后会在 ${folder}创建 lines.json。` : `已加载 ${folder}的 lines.json`)
     } catch (e) {
       problem = 'lines.json 读取失败，保留原台词。' + (e.message || e) + '。修正文件后请重新加载。'
       show(problem)
@@ -91,6 +91,10 @@ export function createDialogueEditor(root, invoke) {
     finally { busy = false; refresh() }
   }
   function hide() {
+    if (root.dataset.lines && focus) {
+      input.blur()
+      focus(false).catch(() => {})
+    }
     delete root.dataset.lines
     if (confirm) show(problem)
     confirm = null
@@ -140,15 +144,16 @@ export function createDialogueEditor(root, invoke) {
       } else if (action === 'send' || action === 'export') {
         const send = action === 'send'
         ask(send ? '更新本机发给 DSH 的整本台词副本？不会直接改动 DSH。' :
-          '导出整本台词到 EXE 旁的 lines-export.json？同名文件会被替换。', async () => {
+          `导出整本台词到 ${folder}的 lines-export.json？同名文件会被替换。`, async () => {
           await invoke('write_lines', { target: action, text: serialize({ ...BUILTIN, ...saved }) })
-          show(send ? '已发送，在 DSH 台词库点「接收桌面版」即可。' : '已导出到 EXE 旁的 lines-export.json')
+          show(send ? '已发送，在 DSH 台词库点「接收桌面版」即可。' : `已导出到 ${folder}的 lines-export.json`)
         })
       }
     })
   }
   return { load, pool, hide, back, open() {
     root.dataset.lines = '1'
+    if (focus) focus(true).catch(() => show('无法启用键盘输入，请重新打开台词库。'))
     root.scrollTop = 0
     refresh()
   } }
