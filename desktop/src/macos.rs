@@ -1,15 +1,23 @@
 //! The pilot uses AppKit points throughout. A flipped global screen coordinate
 //! computed from one monitor's backing scale breaks on mixed-DPI desktops.
-use crate::{
-    codex, dialogues,
-    presence::{self, macos::Endpoint},
-    verifying, Region,
-};
+mod instance;
+pub(crate) mod local;
+use crate::{codex, dialogues, presence, verifying, Region};
 use block2::RcBlock;
+use instance::Instance;
+use local::Endpoint;
 use objc2::{rc::Retained, MainThreadMarker};
 use objc2_app_kit::{NSEvent, NSScreen, NSWindow, NSWindowCollectionBehavior as Behavior};
 use objc2_foundation::{NSDate, NSPoint, NSRect, NSSize, NSTimer};
-use std::{ptr::NonNull, sync::Mutex, thread, time::Duration};
+use std::{
+    ptr::NonNull,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    thread,
+    time::Duration,
+};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
@@ -160,14 +168,39 @@ fn sample_pointer(window: &WebviewWindow, win: &NSWindow, p: NSPoint, buttons: u
     }
 }
 
+struct Controls {
+    toggle: MenuItem<tauri::Wry>,
+    hidden: AtomicBool,
+    sampling: AtomicBool,
+}
+
 #[tauri::command]
 fn ready(window: WebviewWindow) -> tauri::Result<bool> {
     let win = native(&window)?;
+    menu(&window)?;
     win.setIgnoresMouseEvents(true);
     win.orderFrontRegardless();
+    start_pointer_timer(window);
+    Ok(verifying())
+}
+
+fn start_pointer_timer(window: WebviewWindow) {
+    if window
+        .state::<Controls>()
+        .sampling
+        .swap(true, Ordering::Relaxed)
+    {
+        return;
+    }
     let callback = RcBlock::new(move |timer: NonNull<NSTimer>| {
         // SAFETY: the run loop passes its own live timer.
         let timer = unsafe { timer.as_ref() };
+        let controls = window.state::<Controls>();
+        if controls.hidden.load(Ordering::Relaxed) {
+            controls.sampling.store(false, Ordering::Relaxed);
+            timer.invalidate();
+            return;
+        }
         let Ok(win) = native(&window) else {
             timer.invalidate();
             return;
@@ -186,7 +219,6 @@ fn ready(window: WebviewWindow) -> tauri::Result<bool> {
     });
     // SAFETY: only captures a thread-safe Tauri handle. Schedule on main loop.
     unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1. / 60., true, &callback) };
-    Ok(verifying())
 }
 
 // Exercise the actual AppKit hit switch and movement code with local points.
@@ -245,6 +277,9 @@ fn report(window: WebviewWindow, mut result: serde_json::Value) {
         result["displays"] = NSScreen::screens(MainThreadMarker::new().unwrap())
             .len()
             .into();
+        result["restored"] = (win.isVisible()
+            && window.state::<Controls>().toggle.text().ok().as_deref() == Some("隐藏桌宠"))
+        .into();
         result["tray"] = window.app_handle().tray_by_id("pet").is_some().into();
     }
     let check_dsh = std::env::args().any(|arg| arg == "--verify-dsh");
@@ -252,47 +287,177 @@ fn report(window: WebviewWindow, mut result: serde_json::Value) {
         && (!check_dsh || result["liveDSH"] == true)
         && result["transparent"] == true
         && result["key"] == false
+        && result["restored"] == true
         && result["tray"] == true;
     result["ok"] = ok.into();
     println!("WEBVIEW_TEST {result}");
     window.app_handle().exit(if ok { 0 } else { 1 });
 }
 
+// Run only on the AppKit main thread. User intent is distinct from a
+// temporarily occluded window or a Space that isn't currently visible.
+fn set_hidden(window: &WebviewWindow, hidden: bool) -> tauri::Result<()> {
+    let win = native(window)?;
+    let controls = window.state::<Controls>();
+    let changed = controls.hidden.swap(hidden, Ordering::Relaxed) != hidden;
+    if hidden {
+        *window.state::<Mutex<Pointer>>().lock().unwrap() = Pointer::default();
+        win.setIgnoresMouseEvents(true);
+        window.set_focusable(false)?;
+        window.eval("window.dispatchEvent(new Event('fam-pause'))")?;
+        win.orderOut(None);
+    } else {
+        win.orderFrontRegardless();
+        if changed {
+            window.eval("window.dispatchEvent(new Event('fam-resume'))")?;
+            start_pointer_timer(window.clone());
+        }
+    }
+    if changed {
+        controls.toggle.set_text(if hidden {
+            "显示桌宠"
+        } else {
+            "隐藏桌宠"
+        })?;
+    }
+    Ok(())
+}
+
+fn reveal(window: &WebviewWindow) {
+    // A reopen received before ready() is satisfied by the initial show.
+    if window.try_state::<Controls>().is_some() {
+        let _ = set_hidden(window, false);
+    }
+}
+
+fn menu_action(window: &WebviewWindow, id: &str) -> tauri::Result<()> {
+    match id {
+        "quit" => window.app_handle().exit(0),
+        "toggle" => {
+            let hidden = window.state::<Controls>().hidden.load(Ordering::Relaxed);
+            set_hidden(window, !hidden)?;
+        }
+        "settings" | "home" => {
+            set_hidden(window, false)?;
+            window.eval(if id == "settings" {
+                "window.dispatchEvent(new Event('fam-settings'))"
+            } else {
+                "window.dispatchEvent(new Event('fam-home'))"
+            })?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+// Exercise the same handlers as the menu without sending global mouse events.
+// An ordered-out WKWebView can suspend timers, so wake from the native side.
+#[tauri::command]
+fn verify_menu(window: WebviewWindow, via: String) -> tauri::Result<Option<bool>> {
+    if !verifying()
+        || !matches!(
+            via.as_str(),
+            "toggle" | "settings" | "home" | "launch" | "reopen"
+        )
+    {
+        return Ok(None);
+    }
+    if !matches!(via.as_str(), "toggle" | "settings" | "home")
+        && window.try_state::<Instance>().is_none()
+    {
+        return Ok(None);
+    }
+    let win = native(&window)?;
+    let toggle = &window.state::<Controls>().toggle;
+    let visible = win.isVisible() && toggle.text()? == "隐藏桌宠";
+    menu_action(&window, "toggle")?;
+    let hidden = !win.isVisible() && toggle.text()? == "显示桌宠";
+    let wake = window.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(450));
+        let stopped = !wake.state::<Controls>().sampling.load(Ordering::Relaxed);
+        println!("MENU_TEST {via} pointer_stopped={stopped}");
+        match via.as_str() {
+            "launch" | "reopen" => {
+                let Ok(exe) = std::env::current_exe() else {
+                    return;
+                };
+                if via == "launch" {
+                    let _ = std::process::Command::new(&exe).status();
+                } else if let Some(bundle) = exe
+                    .ancestors()
+                    .nth(3)
+                    .filter(|p| p.extension().is_some_and(|ext| ext == "app"))
+                {
+                    let _ = std::process::Command::new("/usr/bin/open")
+                        .arg("-g")
+                        .arg(bundle)
+                        .status();
+                }
+            }
+            _ => {
+                let w = wake.clone();
+                let _ = wake.run_on_main_thread(move || {
+                    let _ = menu_action(&w, &via);
+                });
+            }
+        }
+    });
+    Ok(Some(visible && hidden))
+}
+
 fn menu(window: &WebviewWindow) -> tauri::Result<()> {
     let app = window.app_handle();
     let item = |id, label| MenuItem::with_id(app, id, label, true, None::<&str>);
+    let toggle = item("toggle", "隐藏桌宠")?;
     let settings = item("settings", "设置…")?;
     let home = item("home", "归位")?;
     let quit = item("quit", "退出梵·醺儿")?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&settings, &home, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&toggle, &settings, &home, &sep, &quit])?;
+    app.manage(Controls {
+        toggle,
+        hidden: AtomicBool::new(false),
+        sampling: AtomicBool::new(false),
+    });
     let win = window.clone();
     TrayIconBuilder::with_id("pet")
         .icon(app.default_window_icon().expect("Missing icon").clone())
         .tooltip("梵·醺儿")
         .menu(&menu)
-        .on_menu_event(move |app, event| match event.id().as_ref() {
-            "quit" => app.exit(0),
-            "settings" => {
-                let _ = win.eval("window.dispatchEvent(new Event('fam-settings'))");
-            }
-            "home" => {
-                let _ = win.eval("window.dispatchEvent(new Event('fam-home'))");
-            }
-            _ => {}
+        .on_menu_event(move |_, event| {
+            let id = event.id().as_ref().to_owned();
+            let window = win.clone();
+            let _ = win.run_on_main_thread(move || {
+                if let Err(e) = menu_action(&window, &id) {
+                    eprintln!("Menu action failed: {e}");
+                }
+            });
         })
         .build(app)?;
     Ok(())
 }
 
 pub fn run() {
+    let instance = if !verifying() || std::env::args().any(|arg| arg == "--verify-instance") {
+        match Instance::start() {
+            Ok(Some(owner)) => Some(owner),
+            Ok(None) => return,
+            Err(e) => {
+                eprintln!("Cannot claim desktop instance: {e}");
+                return;
+            }
+        }
+    } else {
+        None
+    };
     tauri::Builder::default()
         .activate_ignoring_other_apps(false)
         .manage(Mutex::new(Vec::<Region>::new()))
         .manage(Mutex::new(Pointer::default()))
         .manage(Mutex::new(codex::Monitor::new()))
         .manage(presence::Feed::default())
-        .setup(|app| {
+        .setup(move |app| {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let window =
                 tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
@@ -302,9 +467,12 @@ pub fn run() {
             win.setCollectionBehavior(
                 Behavior::CanJoinAllSpaces | Behavior::FullScreenNone | Behavior::IgnoresCycle,
             );
-            menu(&window)?;
+            if let Some((owner, listener)) = instance {
+                app.manage(owner);
+                Instance::listen(listener, window.clone())?;
+            }
             if !verifying() || std::env::args().any(|arg| arg == "--verify-dsh") {
-                match Endpoint::start(app.state::<presence::Feed>().inner().clone()) {
+                match presence::macos::start(app.state::<presence::Feed>().inner().clone()) {
                     Ok(endpoint) => {
                         app.manage(endpoint);
                     }
@@ -336,6 +504,7 @@ pub fn run() {
             report,
             play_current,
             verify_input,
+            verify_menu,
             crate::sample,
             dialogues::read_lines,
             dialogues::write_lines,
@@ -347,7 +516,15 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Cannot start WKWebView")
         .run(|app, event| {
+            if let tauri::RunEvent::Reopen { .. } = event {
+                if let Some(window) = app.get_webview_window("main") {
+                    reveal(&window);
+                }
+            }
             if let tauri::RunEvent::Exit = event {
+                if let Some(instance) = app.try_state::<Instance>() {
+                    instance.cleanup();
+                }
                 if let Some(endpoint) = app.try_state::<Endpoint>() {
                     endpoint.cleanup();
                 }

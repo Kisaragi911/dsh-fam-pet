@@ -2,11 +2,18 @@
 
 ## macOS 本地体验版
 
-Apple Silicon 体验版支持 Codex 和 DSH 双平台联动。双击 `dist/Femme Soule.app`。首次启动在屏幕右下角，单击角色互动，按住拖动，右键打开设置。菜单栏头像可打开设置、归位或退出，面板里也有「退出」。设置保存在当前用户的 WKWebView 本地存储中，位置暂不保存。
+Apple Silicon 体验版支持 Codex 和 DSH 双平台联动。构建后把 `dist/Femme Soule.app` 拖到「应用程序」。以后可从访达的「应用程序」双击打开，也可按 ⌘ 空格搜索 `Femme Soule`。首次启动在屏幕右下角，单击角色互动，按住拖动，双指点按打开设置。设置保存在当前用户的 WKWebView 本地存储中，位置暂不保存。
 
 - 使用 Tauri 2、系统 WKWebView 和 AppKit。窗口无边框、无阴影，默认置顶。仅在打开台词编辑器时允许键盘输入。AppKit 鼠标和屏幕坐标都按逻辑点计算，命中区取自 64 × 52 的海报轮廓。动画伸出轮廓的部分可能点不到，快速移入后立刻点击也可能错过。
 - 体验版不注册登录项、不检查更新。系统菜单栏模式不需要辅助功能、屏幕录制或完全磁盘访问权限。页面不可见时尝试暂停，尚未实现 Windows 版的独立全屏检测。
 - 签名仅用于本机开发，未公证。不要为运行体验版关闭系统安全保护。角色、海报、图标及本机生成的影片都受 [素材声明](../NOTICE.md) 约束，请勿分发。
+
+### 菜单栏和重复启动
+
+- 点击菜单栏的醺儿头像，选择「隐藏桌宠」。隐藏期间暂停视频、会话轮询和鼠标检测，保留 DSH 心跳，网页里的桌宠仍会收起。
+- 选择「显示桌宠」在原位置恢复。选择「设置…」或「归位」也会先显示她。恢复时只读取最新状态，跳过隐藏期间积累的动作。
+- 同一用户只运行一个常规实例。再次打开应用会显示原来的窗口。应用通过独立的 `wake.lock` 和 `wake.sock` 处理重复启动，未安装 DSH 时也能使用。唤醒连接不传输会话数据。
+- 选择「退出梵·醺儿」会结束进程并把角色交还 DSH。更新前先退出旧版，再到「应用程序」替换应用包。登录时不会自动启动。
 
 ### 在 Mac 上跟随 DSH
 
@@ -51,7 +58,7 @@ open -g "dist/Femme Soule.app"
 
 ### 验证
 
-普通自检不接管 DSH。测试真实 DSH 时，先启用本分支插件并退出常规桌宠，再运行 `"dist/Femme Soule.app/Contents/MacOS/femme-soule" --verify --verify-dsh`。这会短暂接管 DSH，只有实际收到心跳才会通过。`liveDSH` 表示真实连接，`followDSH` 和 `library` 分别验证模拟来源切换与台词编辑器。自检不发起模型请求，不写入台词。
+普通自检不接管 DSH。加上 `--verify-instance` 会在测试期间占用常规实例锁，并通过第二个进程及系统 `open` 检查隐藏后唤醒。运行前先退出常规实例。测试真实 DSH 时，先启用本分支插件并退出常规桌宠，再运行 `"dist/Femme Soule.app/Contents/MacOS/femme-soule" --verify --verify-dsh`。这会短暂接管 DSH，只有实际收到心跳才会通过。`liveDSH` 表示真实连接，`followDSH` 和 `library` 分别验证模拟来源切换与台词编辑器。自检不发起模型请求，不写入台词。
 
 Mac 编码前需要将 RGB 乘以 Alpha，避免半透明发梢和轮廓在深色背景上出现亮点。构建后执行 `node desktop/macos/check-alpha.mjs`，检查各片段首帧的半透明区域。使用上述 Python 虚拟环境时，先执行 `export FFMPEG="$(desktop/target/mac-tools/bin/python3 -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')"`。
 

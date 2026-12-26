@@ -61,12 +61,27 @@ if (MAC_PILOT) {
   pet.addEventListener('canplay', event => {
     if (event.target.paused && !suspended) invoke('play_current')
   }, true)
+  // WebKit can also pause a decoded layer *after* canplay. Retry once
+  // per load, only if the same muted clip is still wanted and visible.
+  const retried = new WeakSet()
+  pet.addEventListener('loadstart', ({ target }) => retried.delete(target), true)
+  pet.addEventListener('pause', ({ target: v }) => {
+    const active = () => !suspended && !manuallyHidden && !document.hidden && !player.isPaused &&
+      v.__clip === player.name && v.muted && v.paused && !v.ended && v.readyState >= 2
+    if (!active() || retried.has(v)) return
+    const clip = v.__clip
+    setTimeout(() => {
+      if (v.__clip !== clip || !active() || retried.has(v)) return
+      retried.add(v)
+      invoke('play_current')
+    }, 150)
+  }, true)
   window.addEventListener('fam-drag-end', settleAfterDrag)
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       down = null
       pauseRendering()
-    } else resumeRendering()
+    } else if (!manuallyHidden) resumeRendering()
   })
 }
 const machine = createMachine({
@@ -104,7 +119,7 @@ function apply(snapshot, source = null) {
     if (pool) say(pool)
   }
 }
-let pollTimer, revision = 0, suspended = false, resumed = false
+let pollTimer, revision = 0, suspended = false, resumed = false, manuallyHidden = false
 function samplePair(pair) {
   const [codex, dsh] = pair
   summaries = [MAC_PILOT ? macCodexUsage(codex) : codexUsage(codex), deepseekUsage(dsh)]
@@ -156,8 +171,15 @@ function resumeRendering() {
   player.resume()
   if (MAC_PILOT) invoke('play_current')
 }
-window.addEventListener('fam-pause', pauseRendering)
-window.addEventListener('fam-resume', resumeRendering)
+window.addEventListener('fam-pause', () => {
+  manuallyHidden = true
+  down = null
+  pauseRendering()
+})
+window.addEventListener('fam-resume', () => {
+  manuallyHidden = false
+  resumeRendering()
+})
 window.addEventListener('fam-settings', () => toggleMenu(true))
 window.addEventListener('fam-tray-unavailable', () => {
   panel.element.querySelector('.hint').textContent = '系统托盘不可用，可右键醺儿设置或退出'

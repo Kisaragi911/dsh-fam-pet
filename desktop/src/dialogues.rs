@@ -21,14 +21,14 @@ fn beside(name: &str) -> Result<PathBuf, String> {
 
 #[cfg(all(target_os = "macos", not(test)))]
 fn beside(name: &str) -> Result<PathBuf, String> {
-    crate::presence::macos::support()
+    crate::macos::local::support()
         .map(|dir| dir.join(name))
         .map_err(|_| "无法访问本机台词目录".into())
 }
 
 #[cfg(target_os = "macos")]
 fn exchange(name: &str) -> Result<PathBuf, String> {
-    use crate::presence::macos::{private_dir, support};
+    use crate::macos::local::{private_dir, support};
     let dir = support()
         .map_err(|_| "无法访问本机台词目录")?
         .join("Exchange");

@@ -140,16 +140,35 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
     document.querySelector('#dshfam-bubble .fam-usage').textContent.includes('测试会话')
   samplePair([null, null])
   await wait(() => playing('lean'), 'Codex offline')
+  // Simulate a WebKit pause with no user hide request. The following
+  // menu tests exercise intentional pauses across the retry interval.
+  const testVideo = player.video
+  testVideo.pause()
+  await wait(() => playing('lean'), 'unexpected pause recovery')
+  const recovered = testVideo === player.video
   const input = await invoke('verify_input')
-  window.dispatchEvent(new Event('fam-pause'))
-  const paused = player.isPaused && videos.every(v => v.paused)
-  window.dispatchEvent(new Event('fam-resume'))
-  await wait(() => playing('lean'), 'resume')
+  const visibility = {}
+  for (const via of ['toggle', 'settings', 'home', 'launch', 'reopen']) {
+    let stopped = false, restored = false
+    const pause = () => { stopped = player.isPaused && videos.every(v => v.paused) }
+    const resume = () => { restored = true }
+    window.addEventListener('fam-pause', pause)
+    window.addEventListener('fam-resume', resume)
+    const hidden = await invoke('verify_menu', { via })
+    if (hidden !== null) {
+      await wait(() => restored && !player.isPaused && playing('lean'), 'resume via ' + via, 5500)
+      if (via === 'settings') await wait(() => panel.isOpen, 'show settings')
+      visibility[via] = hidden && stopped && (via === 'settings' || !panel.isOpen)
+    }
+    window.removeEventListener('fam-pause', pause)
+    window.removeEventListener('fam-resume', resume)
+  }
+  const paused = visibility.toggle && visibility.settings && visibility.home && Object.values(visibility).every(Boolean)
   const lowered = await invoke('topmost', { enabled: false })
   const raised = await invoke('topmost', { enabled: true })
-  const ok = followDSH && library && weekOnly && both && compact && input && paused && menu && stationary && !lowered && raised && ended.includes(action) && loops > 0 &&
+  const ok = recovered && followDSH && library && weekOnly && both && compact && input && paused && menu && stationary && !lowered && raised && ended.includes(action) && loops > 0 &&
     layers.size === 2 && !blanks && crossfades > 0 && !problems.length && mask.includes(0) && mask.includes(1)
-  return { ok, codex, liveDSH: !!backend, followDSH, library, weekOnly, both, compact, input, paused, alpha, decoded: Object.keys(manifest.clips).length, problems, layers: layers.size,
+  return { ok, visibility, recovered, codex, liveDSH: !!backend, followDSH, library, weekOnly, both, compact, input, paused, alpha, decoded: Object.keys(manifest.clips).length, problems, layers: layers.size,
     samples, blanks, gaps, crossfades, fps, loops, action, ended, menu, stationary, before, lowered, raised,
     scale: devicePixelRatio, runtime: navigator.userAgent }
 }
