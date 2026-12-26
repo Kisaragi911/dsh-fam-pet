@@ -84,7 +84,13 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
     const { clear, opaque } = pixels(player.video)
     if (clear < 50 || opaque < 50) problems.push({ name, clear, opaque })
   }
-  watching = false
+  // Deliberately replace the fading layer before its 110 ms transition
+  // completes. The previous decoded frame must carry the next load.
+  for (const name of ['lean', 'deal_b', 'idle_a', 'deal', 'idle_b2']) {
+    player.play(name, { loop: true })
+    await wait(() => player.video.__clip === name && !player.video.paused, 'rapid ' + name)
+    await sleep(25)
+  }
   player.play('lean')
   await wait(() => playing('lean'), 'idle after clips')
   // Returning to a decoded loop should not reload the movie. Count actual
@@ -102,6 +108,7 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
     await wait(() => !v.paused && v.currentTime !== t && videos.every(layer => layer === v || layer.paused), 'resumed loop')
   }
   pet.removeEventListener('loadstart', countLoad, true)
+  watching = false
   if (reloads > 1) problems.push({ reloads })
   const center = async () => {
     const [x, y] = await invoke('verify_origin')

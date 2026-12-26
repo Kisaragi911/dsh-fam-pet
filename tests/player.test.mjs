@@ -217,3 +217,29 @@ test('Mac 复用已解码的循环仍等 WebKit 新帧才揭示，单次动作�
   assert.equal(loads, 3)
   player.dispose()
 })
+
+test('WebKit 快速换片先完成两层淡化，保留其它动画', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { player, videos } = build({ waitForFrame: true, reuseLoops: true })
+  const frames = [], events = []
+  for (const [i, v] of videos.entries()) {
+    v.requestVideoFrameCallback = fn => frames.push(fn)
+    v.getAnimations = () => [
+      { transitionProperty: 'opacity', finish: () => events.push('fade' + i) },
+      { transitionProperty: 'transform', finish: () => assert.fail('unexpected transform change') },
+    ]
+    Object.defineProperty(v, 'src', { set() { events.push('load' + i) } })
+    v.readyState = 2
+  }
+  player.play('lean')
+  frames.shift()()
+  player.play('deal')
+  frames.shift()()
+  t.mock.timers.tick(25)
+  player.play('puke')
+  assert.deepEqual(events, ['load1', 'load0', 'fade0', 'fade1', 'load1'])
+  assert.equal(player.video.__clip, 'deal')
+  frames.shift()()
+  assert.equal(player.video.__clip, 'puke')
+  player.dispose()
+})

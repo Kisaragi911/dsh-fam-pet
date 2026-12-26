@@ -150,6 +150,16 @@ export function createPlayer(opts) {
     // reloading the movie or restarting its decoder after every action.
     const reuse = opts.reuseLoops && loop && incoming.__loop && incoming.__clip === name &&
       !incoming.error && !incoming.ended && incoming.readyState >= 2
+    // A third clip may arrive partway through the previous crossfade.
+    // Replacing src immediately discards that layer's pixels. Finish just
+    // the two opacity transitions so the decoded front stays fully visible.
+    if (!reuse && opts.waitForFrame && incoming.__clip) {
+      for (const v of videos) {
+        for (const transition of v.getAnimations?.() || []) {
+          if (transition.transitionProperty === 'opacity') transition.finish()
+        }
+      }
+    }
     incoming.loop = !!loop
     incoming.__clip = name
     incoming.__loop = !!loop
