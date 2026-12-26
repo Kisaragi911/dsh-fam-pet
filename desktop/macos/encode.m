@@ -2,6 +2,18 @@
 // Input is a stream of BGRA frames decoded by libvpx, including BlockAdditional.
 #import <AVFoundation/AVFoundation.h>
 
+// libvpx supplies straight BGRA. HEVC with Alpha defaults to premultiplied
+// color, so unscaled RGB in nearly transparent pixels creates bright specks.
+static void premultiplyBGRA(uint8_t *row, int width) {
+  for (int x = 0; x < width; x++, row += 4) {
+    const int alpha = row[3];
+    if (alpha == 255) continue;
+    for (int c = 0; c < 3; c++) {
+      row[c] = (row[c] * alpha + 127) / 255;
+    }
+  }
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     if (argc != 6) return 1;
@@ -36,9 +48,12 @@ int main(int argc, char **argv) {
         if (CVPixelBufferLockBaseAddress(buf, 0)) return 2;
         // CoreVideo may pad individual rows.
         for (int y = 0; y < h; y++) {
-          void *row = CVPixelBufferGetBaseAddress(buf) + y * CVPixelBufferGetBytesPerRow(buf);
+          uint8_t *row = CVPixelBufferGetBaseAddress(buf) + y * CVPixelBufferGetBytesPerRow(buf);
           if (fread(row, 4, w, stdin) != w) return 3;
+          premultiplyBGRA(row, w);
         }
+        CVBufferSetAttachment(buf, kCVImageBufferAlphaChannelModeKey,
+          kCVImageBufferAlphaChannelMode_PremultipliedAlpha, kCVAttachmentMode_ShouldPropagate);
         CVPixelBufferUnlockBaseAddress(buf, 0);
         while (!input.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting)
           usleep(1000);

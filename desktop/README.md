@@ -27,6 +27,8 @@ open -g "dist/Femme Soule.app"
 
 ### 验证
 
+Mac 编码前需要将 RGB 乘以 Alpha，避免半透明发梢和轮廓在深色背景上出现亮点。构建后执行 `node desktop/macos/check-alpha.mjs`，检查各片段首帧的半透明区域。使用上述 Python 虚拟环境时，先执行 `export FFMPEG="$(desktop/target/mac-tools/bin/python3 -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')"`。
+
 先退出普通模式的桌宠，再从仓库根目录执行以下命令。自检会短暂显示桌宠并自动退出。
 
 ```sh
