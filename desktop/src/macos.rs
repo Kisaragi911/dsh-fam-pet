@@ -1,6 +1,6 @@
 //! The pilot uses AppKit points throughout. A flipped global screen coordinate
 //! computed from one monitor's backing scale breaks on mixed-DPI desktops.
-use crate::{verifying, Region};
+use crate::{codex, verifying, Region};
 use block2::RcBlock;
 use objc2::{rc::Retained, MainThreadMarker};
 use objc2_app_kit::{NSEvent, NSScreen, NSWindow, NSWindowCollectionBehavior as Behavior};
@@ -11,6 +11,14 @@ use tauri::{
     tray::TrayIconBuilder,
     Manager, WebviewWindow,
 };
+
+#[tauri::command]
+async fn sample(
+    monitor: tauri::State<'_, Mutex<codex::Monitor>>,
+) -> Result<(Option<codex::Snapshot>, ()), ()> {
+    // Same [Codex, DSH] shape as Windows. No DSH transport in this phase.
+    Ok((monitor.lock().map_err(|_| ())?.poll(), ()))
+}
 
 fn native(window: &WebviewWindow) -> tauri::Result<Retained<NSWindow>> {
     // Synchronous WKWebView IPC, setup and the timer all run on the UI thread.
@@ -268,6 +276,7 @@ pub fn run() {
         .activate_ignoring_other_apps(false)
         .manage(Mutex::new(Vec::<Region>::new()))
         .manage(Mutex::new(Pointer::default()))
+        .manage(Mutex::new(codex::Monitor::new()))
         .setup(|app| {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let window =
@@ -296,6 +305,7 @@ pub fn run() {
             report,
             play_current,
             verify_input,
+            sample,
             crate::regions,
             crate::topmost,
             crate::quit

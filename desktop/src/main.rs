@@ -8,7 +8,6 @@ fn main() {
     macos::run();
 }
 
-#[cfg(windows)]
 mod codex;
 #[cfg(windows)]
 mod dialogues;

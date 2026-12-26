@@ -13,6 +13,7 @@ import { createScoot } from '../assets/src/core/scoot.js'
 import manifest from '../assets/src/pet/manifest.json'
 import { createDialogueEditor } from './dialogues.js'
 import { addLoginSwitch } from './startup.js'
+import { macActivity, macCodexUsage } from './macos/codex.js'
 import { verifyMac } from './macos/verify.js'
 import { verify } from './verify.js'
 import { createFollower, sources } from './follow.js'
@@ -26,14 +27,14 @@ loadSettings()
 const follow = createFollower()
 const sourceKey = 'fam-desktop-source'
 const storedSource = localStorage.getItem(sourceKey)
-settings.source = Object.hasOwn(sources, storedSource) ? storedSource : 'auto'
+settings.source = MAC_PILOT ? 'codex' : (Object.hasOwn(sources, storedSource) ? storedSource : 'auto')
 const anchorRect = () => pet.getBoundingClientRect()
 let summaries = []
 const usage = () => summaries
 const bubble = createBubble({ anchorRect, settings, usage })
 const sfx = createSfx(() => settings)
 let percent = null
-let status = MAC_PILOT ? '本地待机' : '等待 Codex 会话'
+let status = '等待 Codex 会话'
 if (MAC_PILOT) {
   document.title = '梵·醺儿'
   for (const clip of Object.values(manifest.clips)) clip.file = clip.file.replace(/\.webm$/, '.mov')
@@ -83,7 +84,10 @@ function apply(snapshot, source = null) {
   const before = percent
   percent = snapshot?.capacity && snapshot.used != null
     ? Math.min(100, Math.round(100 * snapshot.used / snapshot.capacity)) : null
-  status = snapshot ? (source ? sources[source] + ' · ' : '') + (snapshot.running ? '工作中' : '待机') + ' · ' +
+  if (MAC_PILOT) {
+    const context = percent === null ? '上下文未知' : '上下文 ' + percent + '% · ' + drunkStage(percent).label
+    status = snapshot ? macActivity(snapshot) + ' · ' + context : '等待 Codex 会话'
+  } else status = snapshot ? (source ? sources[source] + ' · ' : '') + (snapshot.running ? '工作中' : '待机') + ' · ' +
     (percent === null ? '用量未知' : drunkStage(percent).label + ' ' + percent + '%') :
     (source ? '等待 ' + sources[source] : '等待连接')
   showStatus()
@@ -100,10 +104,11 @@ function apply(snapshot, source = null) {
 let pollTimer, revision = 0, suspended = false, resumed = false
 function samplePair(pair) {
   const [codex, dsh] = pair
-  summaries = [codexUsage(codex), deepseekUsage(dsh)]
+  summaries = MAC_PILOT ? [macCodexUsage(codex)] : [codexUsage(codex), deepseekUsage(dsh)]
   if (panel.isOpen) panel.refreshUsage()
   const result = follow(settings.source, codex, dsh)
-  if (resumed && result.snapshot) result.snapshot.action = null
+  if (MAC_PILOT && codex?.switched) result.switched = true
+  if ((resumed || result.switched) && result.snapshot) result.snapshot.action = null
   if (result.switched || resumed) {
     stopScoot()
     machine.clearActions()
@@ -143,7 +148,7 @@ function resumeRendering() {
   if (!suspended) return
   suspended = false
   resumed = true
-  if (testing || MAC_PILOT) machine.refreshContextLook()
+  if (testing) machine.refreshContextLook()
   else poll()
   player.resume()
   if (MAC_PILOT) invoke('play_current')
@@ -164,10 +169,10 @@ window.addEventListener('fam-home', async () => {
 let mask, flippedMask, offset = 0, onRight = true, flipped = false
 let testing = false, resetting = false
 const panel = createPanel({
-  getSettings: () => settings, anchorRect, usage: MAC_PILOT ? null : usage, desktop: true,
+  getSettings: () => settings, anchorRect, usage, desktop: true,
   titleNote: status,
   sourceLabels: MAC_PILOT ? null : sources,
-  hint: MAC_PILOT ? 'macOS 体验版 · 设置自动保存' : '自动跟随正在工作的应用 · 设置自动保存',
+  hint: MAC_PILOT ? '跟随本机 Codex · 设置自动保存' : '自动跟随正在工作的应用 · 设置自动保存',
   onLines: MAC_PILOT ? null : () => dialogues.open(),
   onChange(patch) {
     Object.assign(settings, patch)
@@ -350,7 +355,7 @@ function interact() {
   if (suspended || trip) return
   sfx.play('pop')
   say(INTERACT_BY_LEVEL[drunkLevel(percent)])
-  if (machine.base === 'idle' && settings.scoot !== false && percent > 60) return scootAcrossScreen().catch(stopScoot)
+  if (!MAC_PILOT && machine.base === 'idle' && settings.scoot !== false && percent > 60) return scootAcrossScreen().catch(stopScoot)
   machine.fire('interact')
 }
 
@@ -417,7 +422,9 @@ async function start() {
     await invoke('report', { result })
     return
   }
-  if (!MAC_PILOT) pollTimer = setTimeout(poll, 1000)
+  if (MAC_PILOT) await poll()
+  else pollTimer = setTimeout(poll, 1000)
+  if (suspended) return
   machine.fire('bow')
   say('idle')
 }

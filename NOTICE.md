@@ -7,12 +7,13 @@
 
 **本 NOTICE 不授予你对任何第三方素材的权利。** 代码按 MIT（见 `LICENSE`），角色与素材的权利仍在原权利人手里。
 
-本项目目前有两个可运行的形态：
+本项目支持以下运行方式。
 
 | 形态 | 位置 | 说明 |
 |---|---|---|
 | DSH 插件 | 仓库根目录（`lib/` + `assets/`） | 在 DeepSeek Harness 的 Web 界面里显示桌宠 |
 | Windows 桌面版 | `desktop/`（Tauri 2 + WebView2） | 独立 EXE，直接读取本地 Codex 会话，可脱离 DSH 单独运行 |
+| macOS 本地体验版 | `desktop/`（Tauri 2 + WKWebView） | Apple Silicon 本地构建，跟随本机 Codex |
 
 ---
 
@@ -139,10 +140,16 @@
 
 **会话标题可能包含提问原文。** 「状态跟随」只决定动作和醉度，锁定 DeepSeek 时仍会读取并显示在线 Codex 会话的摘要。录屏时可取消勾选「气泡会话名」和「气泡用量」。右键面板仍会显示两端摘要。若希望桌面版停止读取这些数据，请从托盘选择「退出」。
 
-### 5.3 清理
+### 5.3 macOS 本地体验版
+
+- 桌宠通过系统 libproc 检查当前用户的进程名和 `codex` 进程打开的文件路径、写入标记，以识别在线会话。仅读取 `CODEX_HOME`（默认 `~/.codex`）下的 `sessions/YYYY/MM/DD/rollout-*.jsonl` 和 `session_index.jsonl`。可用 `FAM_CODEX_THREAD` 限定会话。
+- 从会话头判断子代理，从日志提取事件类型、状态、时间和用量，从索引取标题。忽略消息正文、命令和工具输出，不另存会话数据，不访问登录凭证或账号接口，不上传会话信息。设置保存在本机 WKWebView 存储中。
+- 会话标题可能含有提问原文。可以关闭「气泡会话名」和「气泡用量」，右键面板仍显示摘要。菜单栏选择「退出」即可停止读取。
+
+### 5.4 清理
 
 - 插件：删掉 `.dshfam.json` 与浏览器 localStorage 里的 `dshfam-*` 键；
-- 桌面版的「开机自启」默认关闭。打开后仅在当前用户的 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入 `FemmeSoule.DSH`，内容为带引号的 EXE 路径和 `--fam-login` 参数。卸载前先关闭该开关以删除启动项，再退出并删除程序目录。若只想清除设置和缓存，退出后删除程序旁的 `FemmeSoule.WebView2/`。
+- Windows 桌面版的「开机自启」默认关闭。打开后仅在当前用户的 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入 `FemmeSoule.DSH`，内容为带引号的 EXE 路径和 `--fam-login` 参数。卸载前先关闭该开关以删除启动项，再退出并删除程序目录。若只想清除设置和缓存，退出后删除程序旁的 `FemmeSoule.WebView2/`。
 - 如需清除台词副本，请另行删除相应的自定义文件、导出文件和交换目录中的 `dsh.json`、`desktop.json`。
 - 两端均不安装系统服务或 Codex 钩子。
 

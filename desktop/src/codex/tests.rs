@@ -26,6 +26,7 @@ fn windows_are_selected_by_duration_and_limit_id() {
     assert_eq!(snapshot.used, Some(123));
 }
 
+#[cfg(windows)]
 #[test]
 fn archived_rollout_is_not_a_live_codex() {
     let path = std::env::temp_dir().join(format!("fam-writer-{}.jsonl", std::process::id()));

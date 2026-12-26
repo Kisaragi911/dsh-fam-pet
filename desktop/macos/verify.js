@@ -1,7 +1,8 @@
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-export async function verifyMac({ player, machine, manifest, mask, panel, settings }) {
+export async function verifyMac({ player, machine, manifest, mask, panel, settings, samplePair, bubble }) {
   const invoke = window.__TAURI__.core.invoke
+  const [initial] = await invoke('sample')
   const pet = document.getElementById('pet')
   const videos = [...pet.querySelectorAll('video')]
   const wait = async (check, label, timeout = 3500) => {
@@ -85,9 +86,28 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
     const r = pet.getBoundingClientRect()
     return [screenX + r.left, screenY + r.bottom, innerWidth, innerHeight].join(',')
   }
+  // Keep real session data out of screenshots, reports and test fixtures.
+  const [live] = await invoke('sample')
+  const codex = { connected: !!live, hasTitle: !!live?.title, hasContext: live?.used != null && live.capacity > 0,
+    hasWeek: !!live?.week, hasFiveHour: !!live?.fiveHour, running: !!live?.running,
+    usageChanged: initial?.total != null && !live?.switched && live?.total > initial.total,
+    newAction: !!live?.action }
+  const mock = { title: '测试会话', used: 72, capacity: 100, running: true,
+    phase: 'thinking', week: { used_percent: 12 } }
+  samplePair([mock, null])
+  await wait(() => playing('deal_b'), 'Codex thinking')
   const before = anchor()
   pet.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 }))
   await sleep(200)
+  const usage = () => panel.element.querySelector('.fam-usage').textContent
+  const note = () => panel.element.querySelector('h4 em').textContent
+  const weekOnly = usage().includes('测试会话') && usage().includes('12%') &&
+    !usage().includes('5 小时') && note().includes('思考中') && note().includes('72%')
+  samplePair([{ ...mock, phase: 'tool', fiveHour: { used_percent: 37 }, action: 'victory' }, null])
+  const both = usage().includes('5 小时已用 37%') && usage().includes('每周已用 12%') && note().includes('调用工具') &&
+    machine.overlay === 'victory'
+  samplePair([{ ...mock, switched: true, running: false, used: 0, action: 'cheer' }, null])
+  await wait(() => !machine.overlay && playing('lean'), 'Codex switch')
   const box = panel.element.getBoundingClientRect()
   const open = anchor()
   const menu = panel.isOpen && box.width > 0 && box.left >= 0 && box.right <= innerWidth &&
@@ -95,6 +115,12 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
   panel.element.querySelector('.acts button.primary').click()
   await sleep(200)
   const stationary = !panel.isOpen && before === open && before === anchor()
+  settings.bubble = settings.bubbleTitle = settings.bubbleUsage = true
+  samplePair([{ ...mock, running: false, action: 'compaction', used: null }, null])
+  const compact = machine.overlay === 'compaction' && bubble.visible &&
+    document.querySelector('#dshfam-bubble .fam-usage').textContent.includes('测试会话')
+  samplePair([null, null])
+  await wait(() => playing('lean'), 'Codex offline')
   const input = await invoke('verify_input')
   window.dispatchEvent(new Event('fam-pause'))
   const paused = player.isPaused && videos.every(v => v.paused)
@@ -102,9 +128,9 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
   await wait(() => playing('lean'), 'resume')
   const lowered = await invoke('topmost', { enabled: false })
   const raised = await invoke('topmost', { enabled: true })
-  const ok = input && paused && menu && stationary && !lowered && raised && ended.includes(action) && loops > 0 &&
+  const ok = weekOnly && both && compact && input && paused && menu && stationary && !lowered && raised && ended.includes(action) && loops > 0 &&
     layers.size === 2 && !blanks && crossfades > 0 && !problems.length && mask.includes(0) && mask.includes(1)
-  return { ok, input, paused, alpha, decoded: Object.keys(manifest.clips).length, problems, layers: layers.size,
+  return { ok, codex, weekOnly, both, compact, input, paused, alpha, decoded: Object.keys(manifest.clips).length, problems, layers: layers.size,
     samples, blanks, gaps, crossfades, fps, loops, action, ended, menu, stationary, before, lowered, raised,
     scale: devicePixelRatio, runtime: navigator.userAgent }
 }
