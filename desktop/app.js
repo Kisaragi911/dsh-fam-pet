@@ -14,6 +14,7 @@ import manifest from '../assets/src/pet/manifest.json'
 import { createDialogueEditor } from './dialogues.js'
 import { addLoginSwitch } from './startup.js'
 import { macActivity, macCodexUsage } from './macos/codex.js'
+import { pollDelay } from './macos/power.js'
 import { verifyMac } from './macos/verify.js'
 import { verify } from './verify.js'
 import { createFollower, sources } from './follow.js'
@@ -66,7 +67,7 @@ if (MAC_PILOT) {
   const retried = new WeakSet()
   pet.addEventListener('loadstart', ({ target }) => retried.delete(target), true)
   pet.addEventListener('pause', ({ target: v }) => {
-    const active = () => !suspended && !manuallyHidden && !document.hidden && !player.isPaused &&
+    const active = () => !suspended && !hostPaused && !document.hidden && !player.isPaused &&
       v.__clip === player.name && v.muted && v.paused && !v.ended && v.readyState >= 2
     if (!active() || retried.has(v)) return
     const clip = v.__clip
@@ -77,11 +78,25 @@ if (MAC_PILOT) {
     }, 150)
   }, true)
   window.addEventListener('fam-drag-end', settleAfterDrag)
+  window.addEventListener('fam-power', event => { lowPower = event.detail === true })
+  window.addEventListener('fam-recover', () => {
+    down = null
+    clearTimeout(settleTimer)
+    if (hostPaused) return
+    // Geometry may be unavailable for a moment after a display reconnects.
+    arrange(false).catch(() => setTimeout(() => {
+      if (!hostPaused) arrange(false).catch(() => {})
+    }, 900))
+    if (!document.hidden) {
+      resumeRendering()
+      invoke('play_current')
+    }
+  })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       down = null
       pauseRendering()
-    } else if (!manuallyHidden) resumeRendering()
+    } else if (!hostPaused) resumeRendering()
   })
 }
 const machine = createMachine({
@@ -119,7 +134,8 @@ function apply(snapshot, source = null) {
     if (pool) say(pool)
   }
 }
-let pollTimer, revision = 0, suspended = false, resumed = false, manuallyHidden = false
+let lowPower = false
+let pollTimer, revision = 0, suspended = false, resumed = false, hostPaused = false
 function samplePair(pair) {
   const [codex, dsh] = pair
   summaries = [MAC_PILOT ? macCodexUsage(codex) : codexUsage(codex), deepseekUsage(dsh)]
@@ -147,7 +163,7 @@ async function poll() {
   const pair = await invoke('sample').catch(() => [null, null])
   if (id !== revision) return
   samplePair(pair)
-  pollTimer = setTimeout(poll, 1000)
+  pollTimer = setTimeout(poll, MAC_PILOT ? pollDelay(pair, lowPower) : 1000)
 }
 
 function pauseRendering() {
@@ -172,12 +188,12 @@ function resumeRendering() {
   if (MAC_PILOT) invoke('play_current')
 }
 window.addEventListener('fam-pause', () => {
-  manuallyHidden = true
+  hostPaused = true
   down = null
   pauseRendering()
 })
 window.addEventListener('fam-resume', () => {
-  manuallyHidden = false
+  hostPaused = false
   resumeRendering()
 })
 window.addEventListener('fam-settings', () => toggleMenu(true))

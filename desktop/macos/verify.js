@@ -138,6 +138,10 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
   samplePair([{ ...mock, running: false, action: 'compaction', used: null }, null])
   const compact = machine.overlay === 'compaction' && bubble.visible &&
     document.querySelector('#dshfam-bubble .fam-usage').textContent.includes('测试会话')
+  // The old and incoming layers can both be named lean if we cancel the
+  // transition in the same tick. Confirm the actual compaction frame first.
+  const compactClip = machine.overlayClip
+  await wait(() => playing(compactClip), 'compaction frame')
   samplePair([null, null])
   await wait(() => playing('lean'), 'Codex offline')
   // Simulate a WebKit pause with no user hide request. The following
@@ -148,7 +152,7 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
   const recovered = testVideo === player.video
   const input = await invoke('verify_input')
   const visibility = {}
-  for (const via of ['toggle', 'settings', 'home', 'launch', 'reopen']) {
+  for (const via of ['toggle', 'settings', 'home', 'sleep', 'launch', 'reopen']) {
     let stopped = false, restored = false
     const pause = () => { stopped = player.isPaused && videos.every(v => v.paused) }
     const resume = () => { restored = true }
@@ -163,12 +167,13 @@ export async function verifyMac({ player, machine, manifest, mask, panel, settin
     window.removeEventListener('fam-pause', pause)
     window.removeEventListener('fam-resume', resume)
   }
-  const paused = visibility.toggle && visibility.settings && visibility.home && Object.values(visibility).every(Boolean)
+  const wakeInput = await invoke('verify_input')
+  const paused = wakeInput && visibility.sleep && visibility.toggle && visibility.settings && visibility.home && Object.values(visibility).every(Boolean)
   const lowered = await invoke('topmost', { enabled: false })
   const raised = await invoke('topmost', { enabled: true })
   const ok = recovered && followDSH && library && weekOnly && both && compact && input && paused && menu && stationary && !lowered && raised && ended.includes(action) && loops > 0 &&
     layers.size === 2 && !blanks && crossfades > 0 && !problems.length && mask.includes(0) && mask.includes(1)
-  return { ok, visibility, recovered, codex, liveDSH: !!backend, followDSH, library, weekOnly, both, compact, input, paused, alpha, decoded: Object.keys(manifest.clips).length, problems, layers: layers.size,
+  return { ok, visibility, wakeInput, recovered, codex, liveDSH: !!backend, followDSH, library, weekOnly, both, compact, input, paused, alpha, decoded: Object.keys(manifest.clips).length, problems, layers: layers.size,
     samples, blanks, gaps, crossfades, fps, loops, action, ended, menu, stationary, before, lowered, raised,
     scale: devicePixelRatio, runtime: navigator.userAgent }
 }

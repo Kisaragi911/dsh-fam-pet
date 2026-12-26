@@ -11,13 +11,15 @@ tauri-build = "2"
 cc = "1"
 
 [dependencies]
-tauri = { version = "2", features = ["custom-protocol", "tray-icon"] }
+# Keep macOS HEVC movies directly readable by WKWebView instead of
+# re-inflating a Brotli stream on every loop. Windows retains Tauri defaults.
+tauri = { version = "2", default-features = false, features = ["wry", "dynamic-acl", "custom-protocol", "tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 time = { version = "0.3", features = ["parsing"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-tauri = { version = "2", features = ["macos-private-api"] }
+tauri = { version = "2", default-features = false, features = ["macos-private-api"] }
 libc = "0.2"
 objc2 = "0.6"
 block2 = "0.6"
@@ -25,4 +27,5 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAppl
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSGeometry", "NSTimer", "NSDate", "block2"] }
 
 [target.'cfg(windows)'.dependencies]
+tauri = { version = "2", default-features = true }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

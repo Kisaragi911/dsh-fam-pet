@@ -1,5 +1,6 @@
 //! The pilot uses AppKit points throughout. A flipped global screen coordinate
 //! computed from one monitor's backing scale breaks on mixed-DPI desktops.
+mod activity;
 mod instance;
 pub(crate) mod local;
 use crate::{codex, dialogues, presence, verifying, Region};
@@ -170,18 +171,32 @@ fn sample_pointer(window: &WebviewWindow, win: &NSWindow, p: NSPoint, buttons: u
 
 struct Controls {
     toggle: MenuItem<tauri::Wry>,
-    hidden: AtomicBool,
+    activity: Mutex<activity::State>,
+    paused: AtomicBool,
+    low: AtomicBool,
     sampling: AtomicBool,
 }
 
 #[tauri::command]
 fn ready(window: WebviewWindow) -> tauri::Result<bool> {
-    let win = native(&window)?;
     menu(&window)?;
-    win.setIgnoresMouseEvents(true);
-    win.orderFrontRegardless();
-    start_pointer_timer(window);
+    activity::install(&window)?;
     Ok(verifying())
+}
+
+// Keep the hit test responsive near the pet; avoid waking at drag
+// frequency for a pointer on another screen or elsewhere on the desktop.
+fn pointer_hz(p: NSPoint, size: NSSize, low: bool, dragging: bool) -> f64 {
+    if dragging {
+        return 60.;
+    }
+    let far = p.x < -80. || p.y < -80. || p.x > size.width + 80. || p.y > size.height + 80.;
+    match (far, low) {
+        (true, true) => 6.,
+        (true, false) => 10.,
+        (false, true) => 24.,
+        (false, false) => 30.,
+    }
 }
 
 fn start_pointer_timer(window: WebviewWindow) {
@@ -196,7 +211,7 @@ fn start_pointer_timer(window: WebviewWindow) {
         // SAFETY: the run loop passes its own live timer.
         let timer = unsafe { timer.as_ref() };
         let controls = window.state::<Controls>();
-        if controls.hidden.load(Ordering::Relaxed) {
+        if controls.paused.load(Ordering::Relaxed) {
             controls.sampling.store(false, Ordering::Relaxed);
             timer.invalidate();
             return;
@@ -206,16 +221,22 @@ fn start_pointer_timer(window: WebviewWindow) {
             return;
         };
         let buttons = NSEvent::pressedMouseButtons();
-        sample_pointer(
-            &window,
-            &win,
-            win.mouseLocationOutsideOfEventStream(),
-            buttons,
+        let p = win.mouseLocationOutsideOfEventStream();
+        let size = win.frame().size;
+        let hz = pointer_hz(
+            p,
+            size,
+            controls.low.load(Ordering::Relaxed),
+            buttons & 1 != 0
+                && window
+                    .state::<Mutex<Pointer>>()
+                    .lock()
+                    .unwrap()
+                    .grab
+                    .is_some(),
         );
-        // Drag at 60 Hz. A stationary pet only needs a coarse hover check.
-        if buttons == 0 {
-            timer.setFireDate(&NSDate::dateWithTimeIntervalSinceNow(1. / 30.));
-        }
+        sample_pointer(&window, &win, p, buttons);
+        timer.setFireDate(&NSDate::dateWithTimeIntervalSinceNow(1. / hz));
     });
     // SAFETY: only captures a thread-safe Tauri handle. Schedule on main loop.
     unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1. / 60., true, &callback) };
@@ -297,22 +318,14 @@ fn report(window: WebviewWindow, mut result: serde_json::Value) {
 // Run only on the AppKit main thread. User intent is distinct from a
 // temporarily occluded window or a Space that isn't currently visible.
 fn set_hidden(window: &WebviewWindow, hidden: bool) -> tauri::Result<()> {
-    let win = native(window)?;
     let controls = window.state::<Controls>();
-    let changed = controls.hidden.swap(hidden, Ordering::Relaxed) != hidden;
-    if hidden {
-        *window.state::<Mutex<Pointer>>().lock().unwrap() = Pointer::default();
-        win.setIgnoresMouseEvents(true);
-        window.set_focusable(false)?;
-        window.eval("window.dispatchEvent(new Event('fam-pause'))")?;
-        win.orderOut(None);
-    } else {
-        win.orderFrontRegardless();
-        if changed {
-            window.eval("window.dispatchEvent(new Event('fam-resume'))")?;
-            start_pointer_timer(window.clone());
+    let changed = {
+        let mut state = controls.activity.lock().unwrap();
+        if hidden {
+            state.pending = None;
         }
-    }
+        std::mem::replace(&mut state.hidden, hidden) != hidden
+    };
     if changed {
         controls.toggle.set_text(if hidden {
             "显示桌宠"
@@ -320,7 +333,7 @@ fn set_hidden(window: &WebviewWindow, hidden: bool) -> tauri::Result<()> {
             "隐藏桌宠"
         })?;
     }
-    Ok(())
+    activity::refresh(window, 11)
 }
 
 fn reveal(window: &WebviewWindow) {
@@ -334,16 +347,17 @@ fn menu_action(window: &WebviewWindow, id: &str) -> tauri::Result<()> {
     match id {
         "quit" => window.app_handle().exit(0),
         "toggle" => {
-            let hidden = window.state::<Controls>().hidden.load(Ordering::Relaxed);
+            let hidden = window.state::<Controls>().activity.lock().unwrap().hidden;
             set_hidden(window, !hidden)?;
         }
         "settings" | "home" => {
+            window.state::<Controls>().activity.lock().unwrap().pending =
+                Some(if id == "settings" {
+                    "window.dispatchEvent(new Event('fam-settings'))"
+                } else {
+                    "window.dispatchEvent(new Event('fam-home'))"
+                });
             set_hidden(window, false)?;
-            window.eval(if id == "settings" {
-                "window.dispatchEvent(new Event('fam-settings'))"
-            } else {
-                "window.dispatchEvent(new Event('fam-home'))"
-            })?;
         }
         _ => {}
     }
@@ -357,12 +371,12 @@ fn verify_menu(window: WebviewWindow, via: String) -> tauri::Result<Option<bool>
     if !verifying()
         || !matches!(
             via.as_str(),
-            "toggle" | "settings" | "home" | "launch" | "reopen"
+            "toggle" | "settings" | "home" | "sleep" | "launch" | "reopen"
         )
     {
         return Ok(None);
     }
-    if !matches!(via.as_str(), "toggle" | "settings" | "home")
+    if !matches!(via.as_str(), "toggle" | "settings" | "home" | "sleep")
         && window.try_state::<Instance>().is_none()
     {
         return Ok(None);
@@ -370,14 +384,23 @@ fn verify_menu(window: WebviewWindow, via: String) -> tauri::Result<Option<bool>
     let win = native(&window)?;
     let toggle = &window.state::<Controls>().toggle;
     let visible = win.isVisible() && toggle.text()? == "隐藏桌宠";
-    menu_action(&window, "toggle")?;
-    let hidden = !win.isVisible() && toggle.text()? == "显示桌宠";
+    let hidden = if via == "sleep" {
+        window.state::<Mutex<Pointer>>().lock().unwrap().grab = Some(NSPoint::new(0., 0.));
+        activity::simulate_sleep(false);
+        true
+    } else {
+        menu_action(&window, "toggle")?;
+        !win.isVisible() && toggle.text()? == "显示桌宠"
+    };
     let wake = window.clone();
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(450));
         let stopped = !wake.state::<Controls>().sampling.load(Ordering::Relaxed);
         println!("MENU_TEST {via} pointer_stopped={stopped}");
         match via.as_str() {
+            "sleep" => {
+                let _ = wake.run_on_main_thread(|| activity::simulate_sleep(true));
+            }
             "launch" | "reopen" => {
                 let Ok(exe) = std::env::current_exe() else {
                     return;
@@ -417,7 +440,9 @@ fn menu(window: &WebviewWindow) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&toggle, &settings, &home, &sep, &quit])?;
     app.manage(Controls {
         toggle,
-        hidden: AtomicBool::new(false),
+        activity: Mutex::new(activity::State::default()),
+        paused: AtomicBool::new(false),
+        low: AtomicBool::new(false),
         sampling: AtomicBool::new(false),
     });
     let win = window.clone();
@@ -522,6 +547,7 @@ pub fn run() {
                 }
             }
             if let tauri::RunEvent::Exit = event {
+                activity::stop();
                 if let Some(instance) = app.try_state::<Instance>() {
                     instance.cleanup();
                 }
@@ -538,6 +564,18 @@ mod tests {
 
     fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
         NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+    }
+
+    #[test]
+    fn pointer_rate_keeps_drag_responsive() {
+        let size = NSSize::new(720., 680.);
+        let far = NSPoint::new(-800., 200.);
+        assert_eq!(pointer_hz(far, size, true, true), 60.);
+        assert_eq!(pointer_hz(far, size, true, false), 6.);
+        assert_eq!(
+            pointer_hz(NSPoint::new(100., 200.), size, false, false),
+            30.
+        );
     }
 
     #[test]
