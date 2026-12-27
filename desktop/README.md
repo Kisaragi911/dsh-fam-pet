@@ -82,6 +82,16 @@ bash desktop/macos/build.sh
 open -g "dist/Femme Soule.app"
 ```
 
+如需拖拽安装的 DMG，准备好上述依赖后，在仓库根目录直接执行以下命令。脚本会自行构建应用，无需先运行 `build.sh`。
+
+```sh
+bash desktop/macos/dmg.sh
+```
+
+脚本先核对 `package.json`、`desktop/tauri.conf.json`、`desktop/Cargo.toml` 和 `desktop/Cargo.lock` 中的项目版本，再在独立目录生成应用。它会校验映像、只读挂载、复制应用并检查临时签名和文件内容。全部通过后才写入或替换 `dist/Femme-Soule-<版本>-macOS-arm64-local.dmg`，保留其他版本和独立构建的 `.app`。
+
+从菜单栏退出正在运行的旧版，双击 DMG，将应用拖到 `Applications`，推出映像后从「应用程序」启动。映像内附中文安装说明。应用仅有本机临时签名，未经 Apple 公证。若系统拦截，请保留安全设置。请勿对外分发或提交映像。
+
 构建脚本调用共享的 `desktop/build.mjs`。本机 WKWebView 在播放原始 VP9 WebM 时丢失 Alpha，直接用 FFmpeg 封装的 HEVC 样片也未通过解码测试。Mac 构建改用 FFmpeg 的 libvpx 解出 BGRA，再由 AVAssetWriter 编码 [HEVC with Alpha](https://developer.apple.com/videos/play/wwdc2019/506/)。除系统框架外，转换工具只在构建时使用。缓存写入 `desktop/target/mac-media/`，输入或编码脚本变动后重新生成。Windows 和 DSH 继续使用原始 WebM。勿提交生成的影片、图标、应用包及构建缓存。
 
 ### 验证
