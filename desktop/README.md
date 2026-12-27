@@ -98,6 +98,12 @@ cargo build --locked --manifest-path desktop/Cargo.toml
 
 `--verify` 短暂显示真实窗口，检查透明动画、菜单、用量摘要、移动彩蛋、暂停恢复和托盘注册。程序会打印 `WEBVIEW_TEST` 并自动关闭，检查结果中的 `ok` 和 `tray` 应均为 `true`。测试不会向 Codex 发送消息或请求真实压缩。
 
+### 自动熄屏回归检查
+
+WebView2 可能为大面积播放的静音视频请求保持亮屏。桌面版在视频右侧增加空白内边距，再由 `#pet` 裁去这块空白，保留完整动画和原有点击区域。`--verify` 的 `display` 项检查 100%、135%、220% 三档下的画面范围和播放帧数。
+
+WebView2 更新后，建议再用 Windows 实测。先暂停其他视频，隐藏旧版桌宠，在管理员终端运行 `powercfg /requests` 记录基线。显示测试版并调到 135% 或更大，等动画播放几秒后再查一次，`DISPLAY` 下应无新增请求。最后按当前系统超时设置静置，确认屏幕能自动熄灭，唤醒后动画和右键菜单正常。
+
 若桌宠可见但自检显示 `tray: false`，先检查 Windows 托盘的隐藏图标。若程序位于带低完整性标记的工作目录，尝试将自己构建的程序和所需 DLL 一起复制到普通用户应用目录（如 `%LOCALAPPDATA%\Programs\FemmeSoule`）后重新验证。无需修改整个工作目录的权限。
 
 前端输出 `desktop/web/`、图标 `desktop/icons/`、Tauri 生成文件 `desktop/gen/`、Cargo 输出 `desktop/target/` 和运行时缓存都留在本机。请保留源码、构建脚本和锁定 Rust 依赖版本的 `Cargo.lock`。

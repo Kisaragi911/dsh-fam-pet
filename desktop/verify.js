@@ -167,13 +167,52 @@ export async function verify({ player, machine, manifest, apply, snapshot, mask,
   const summaryStayed = checkRows(editor)
   const scoot = await verifyScoot({ machine, interact, apply, samplePair, settings, anchor, toggleMenu, bubble })
   const updates = await verifyUpdates(panel, toggleMenu)
+  const display = await verifyDisplay(player)
   const ok = startup && updates && library && buttons.join(',') === '台词库,归位,退出,完成' && !panel.isOpen && scoot.ok && usage && onlyUsage && onlyTitle && summary && summaryStayed && privateBubble && !lowered && raised && paused && resumed &&
     selected && stationary && styled && controls && updated && problems.length === 0 && mask.includes(0) && mask.includes(1) &&
     states.join(',') === 'lean,idle_b2,idle_c3,deal_b,compaction,lean,drink'
   return { ok, styled, controls, updated, selected, stationary, beforeOpen, whileOpen, afterClose, decoded, problems, states, runtime: navigator.userAgent,
-    startup, updates, library, usage, onlyUsage, onlyTitle, summary, privateBubble, lowered, raised, paused, resumed, visibleAgain, scoot, buttons,
+    display, startup, updates, library, usage, onlyUsage, onlyTitle, summary, privateBubble, lowered, raised, paused, resumed, visibleAgain, scoot, buttons,
     hasTitle: !!snapshot?.title, hasFiveHour: !!snapshot?.fiveHour, hasWeek: !!snapshot?.week,
     used: snapshot?.used, capacity: snapshot?.capacity, running: snapshot?.running }
+}
+
+// Also exercise sizes that make an ordinary WebView2 video hold a display lock.
+async function verifyDisplay(player) {
+  const pet = document.getElementById('pet')
+  const { width, left } = pet.style
+  const results = []
+  try {
+    // Keep the full pet inside the test window, even at the largest size.
+    pet.style.left = '50%'
+    for (const size of [1, 1.35, 2.2]) {
+      pet.style.width = Math.round(268 * size) + 'px'
+      const video = player.video
+      const { intersectionRatio: intersection, intersectionRect: visible } = await new Promise(resolve => {
+        const observer = new IntersectionObserver(([entry]) => {
+          observer.disconnect()
+          resolve(entry)
+        })
+        observer.observe(video)
+      })
+      const bounds = pet.getBoundingClientRect()
+      const full = ['x', 'y', 'width', 'height'].every(key => Math.abs(bounds[key] - visible[key]) <= 1)
+      const style = getComputedStyle(video)
+      const start = video.getVideoPlaybackQuality().totalVideoFrames
+      await sleep(2200)
+      const frames = video.getVideoPlaybackQuality().totalVideoFrames - start
+      if (!full || !video.muted || intersection > 0.7 || intersection <= 0 ||
+          Math.abs(parseFloat(style.width) - pet.clientWidth) > 1 ||
+          Math.abs(parseFloat(style.height) - pet.clientHeight) > 1 || frames < 2) {
+        throw Error('Display test failed: ' + JSON.stringify({ size, intersection, frames, full }))
+      }
+      results.push({ size, intersection, frames })
+    }
+    return results
+  } finally {
+    pet.style.width = width
+    pet.style.left = left
+  }
 }
 
 async function verifyStartup(login) {

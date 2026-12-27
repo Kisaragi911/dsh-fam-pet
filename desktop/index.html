@@ -9,10 +9,14 @@
     html,body { background: transparent; overflow: hidden; margin: 0; user-select: none }
     #pet {
       position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
-      width: 268px; aspect-ratio: 640/524; cursor: grab;
+      width: 268px; aspect-ratio: 640/524; cursor: grab; overflow: clip;
       mask-image: linear-gradient(#000 91%, transparent);
       -webkit-mask-image: linear-gradient(#000 91%, transparent);
     }
+    /* WebView2 can keep the display awake for a large, mostly visible muted
+       video. Clip only empty padding so the video content still fills #pet
+       exactly, while the decorative layer stays below the visibility cutoff. */
+    #pet > video { box-sizing: content-box; padding-right: 50% }
     #pet:active { cursor: grabbing }
   </style>
   <script defer src="app.js"></script>
