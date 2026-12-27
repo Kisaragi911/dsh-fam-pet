@@ -23,15 +23,21 @@
 
 ## 选择运行方式
 
+**v1.6.0** 修复了 Windows 桌宠动画可能阻止屏幕自动熄灭的问题。已有旧版的朋友请先从托盘退出，解压覆盖原目录，保留 `FemmeSoule.WebView2` 和 `lines.json`。
+
 | 想在哪里用 | 怎么开始 | 会跟随什么 |
 |---|---|---|
 | DSH 聊天界面 | 在「插件 → Add plugin」输入 `https://github.com/ste1lifex/dsh-fam-pet` | 当前激活的 DSH 会话 |
-| Windows 桌面 | 在 [Releases](https://github.com/ste1lifex/dsh-fam-pet/releases/latest) 下载 `FemmeSoule-*-win64.zip`，解压后双击 `FemmeSoule.exe`（需要 WebView2）；也可按[桌面版说明](desktop/README.md)从源码构建 | 本机 Codex、DSH，或在两者间自动切换 |
-| macOS 本地体验版 | [Apple Silicon 构建与操作](desktop/README.md#macos-本地体验版) | 本机 Codex、DSH 或自动切换，Mac 联动需要本分支的 DSH 插件 |
+| Windows 桌面 | [下载 Windows x64 ZIP](https://github.com/ste1lifex/dsh-fam-pet/releases/download/v1.6.0/FemmeSoule-1.6.0-win64.zip)，完整解压后双击 `FemmeSoule.exe`（需要 WebView2） | 本机 Codex、DSH，或在两者间自动切换 |
+| macOS 体验版 | [下载 Apple Silicon DMG](https://github.com/ste1lifex/dsh-fam-pet/releases/download/v1.6.0/Femme-Soule-1.6.0-macOS-arm64-local.dmg)，需要 macOS 13 或更高版本 | 本机 Codex、DSH 或自动切换 |
+
+**Mac 安装** 打开 DMG，把 Femme Soule 拖到「应用程序」，推出映像后从「应用程序」打开。仅适用于 Apple Silicon，不支持 Intel Mac。体验版使用临时签名，未经 Apple 公证，系统可能拦截首次启动。请保留系统安全设置。可查看[操作和源码构建说明](desktop/README.md#macos-本地体验版)。
+
+[DSH 离线插件](https://github.com/ste1lifex/dsh-fam-pet/releases/download/v1.6.0/dsh-fam-pet-1.6.0.zip) · [网盘合集](https://github.com/ste1lifex/dsh-fam-pet/releases/download/v1.6.0/dsh-fam-pet-1.6.0-netdisk.zip) · [全部版本](https://github.com/ste1lifex/dsh-fam-pet/releases)
 
 只用 Codex 时，无需安装 DSH 或额外的 Codex 插件。桌面版根据本地日志活动判断正在使用的会话，多会话并行时可能与前台标签不同。
 
-要跟随 DeepSeek，请在同一台电脑、同一用户下启用新版 DSH 插件。macOS 体验版请使用本地开发链接安装当前分支。只要 DSH 后端和插件仍在运行，关掉浏览器也能继续联动。桌面版启动后，网页里的醺儿会自动收起。从 Windows 托盘或 Mac 菜单栏选择「退出」后，网页里的醺儿会在几秒内回来。
+要跟随 DeepSeek，请在同一台电脑、同一用户下启用新版 DSH 插件。Mac 联动需要 DSH 插件 v1.6.0 或更高版本。更新插件后请重启 DSH 后端并刷新网页。只要 DSH 后端和插件仍在运行，关掉浏览器也能继续联动。桌面版启动后，网页里的醺儿会自动收起。从 Windows 托盘或 Mac 菜单栏选择「退出」后，网页里的醺儿会在几秒内回来。
 
 **检查更新**可在桌宠右键菜单、Windows 系统托盘、Mac 菜单栏或 DSH 的梵·醺儿设置页使用。点击后会将当前端的版本与 GitHub 最新正式版比较。可点「发布页」查看更新说明，程序不会自动下载或安装。
 
@@ -158,7 +164,7 @@
 
 **只装桌面版也能改台词。** 右键角色 → 台词库，按场景选择分类，一行一句。保存后下一次触发该分类时生效。Windows 把自定义分类写在 EXE 旁的 `lines.json`，macOS 使用 `~/Library/Application Support/FemmeSoule/lines.json`，外部修改后点「重新加载」。[查看桌面版说明](desktop/README.md#台词库)
 
-**同机双向同步**要求使用同一系统用户。Windows 需要两端均为 1.2.0 或更高版本，macOS 请使用本分支的插件和体验版。安装目录不限，两端无需同时运行。
+**同机双向同步**要求使用同一系统用户。Windows 需要两端均为 1.2.0 或更高版本，macOS 请使用 v1.6.0 或更高版本的插件和桌面体验版。安装目录不限，两端无需同时运行。
 
 | 方向 | 保存后在发送端选择 | 在接收端选择 |
 |---|---|---|
@@ -207,7 +213,7 @@ https://github.com/ste1lifex/dsh-fam-pet
 ├── package.json                 # dsh.bundle.patch + dsh.client.platform=web
 ├── icon.png                     # 插件图标（角色面部）
 ├── locale/{zh,en}.json          # 插件管理里的标题/描述/详情路径
-├── desktop/                     # Windows 桌面版与 macOS 原型、构建脚本与自检
+├── desktop/                     # Windows 桌面版与 macOS 体验版、构建脚本与自检
 ├── lib/                         # DSH 宿主逻辑与客户端入口
 │   ├── desktop.js               #   本机桌面版在线探测与状态摘要
 │   ├── index.js                 #   装配：store + events + routes

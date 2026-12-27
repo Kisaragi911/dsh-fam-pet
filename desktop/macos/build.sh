@@ -15,7 +15,8 @@ if [[ -z "${FFMPEG:-}" ]] && ! command -v ffmpeg >/dev/null; then
 fi
 node build.mjs
 cargo build --release --locked --target-dir target
-app="../dist/Femme Soule.app"
+# dmg.sh supplies a fresh, absolute staging directory.
+app="${1:-../dist}/Femme Soule.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources" icons/FemmeSoule.iconset
 for size in 16 32 128 256; do

@@ -2,7 +2,7 @@
 
 ## macOS 本地体验版
 
-Apple Silicon 体验版支持 Codex 和 DSH 双平台联动。构建后把 `dist/Femme Soule.app` 拖到「应用程序」。以后可从访达的「应用程序」双击打开，也可按 ⌘ 空格搜索 `Femme Soule`。首次启动在屏幕右下角，单击角色互动，按住拖动，双指点按打开设置。设置保存在当前用户的 WKWebView 本地存储中，位置暂不保存。
+[下载 macOS 1.6.0 体验版 DMG](https://github.com/ste1lifex/dsh-fam-pet/releases/download/v1.6.0/Femme-Soule-1.6.0-macOS-arm64-local.dmg)（Apple Silicon，macOS 13 或更高版本）。打开映像，将 Femme Soule 拖到「应用程序」，推出映像后再启动。以后可从访达的「应用程序」双击打开，也可按 ⌘ 空格搜索 `Femme Soule`。首次启动在屏幕右下角，单击角色互动，按住拖动，双指点按打开设置。设置保存在当前用户的 WKWebView 本地存储中，位置暂不保存。
 
 - 使用 Tauri 2、系统 WKWebView 和 AppKit。窗口无边框、无阴影，默认置顶。仅在打开台词编辑器时允许键盘输入。AppKit 鼠标和屏幕坐标都按逻辑点计算，命中区取自 64 × 52 的海报轮廓。动画伸出轮廓的部分可能点不到，快速移入后立刻点击也可能错过。
 - 体验版不注册登录项，只在手动操作时检查更新。系统菜单栏模式不需要辅助功能、屏幕录制或完全磁盘访问权限。桌宠会在全屏应用覆盖所在屏幕时暂停。
@@ -45,7 +45,7 @@ bash desktop/macos/measure.sh 300
 
 ### 在 Mac 上跟随 DSH
 
-1. 在同一个 macOS 用户下，给正在使用的 DSH 配置安装**本分支**的[本地插件](../README.md#安装-dsh-插件)。使用 DeepSeek Harness 桌面应用时，默认配置目录是 `~/.dsh/profiles/desktop`，单独启动 `dsh web` 时是 `~/.dsh/profiles/web`。建议只启用一个后端，多个后端会轮流更新同一个状态。
+1. 在同一个 macOS 用户下，给正在使用的 DSH 配置安装 [DSH 插件](../README.md#安装-dsh-插件) v1.6.0 或更高版本。使用 DeepSeek Harness 桌面应用时，默认配置目录是 `~/.dsh/profiles/desktop`，单独启动 `dsh web` 时是 `~/.dsh/profiles/web`。建议只启用一个后端，多个后端会轮流更新同一个状态。
 2. 双指点按桌宠，在「状态跟随」选择「自动」「DeepSeek」或「Codex」。自动模式优先跟随正在工作的一端。手动锁定后另一端的摘要仍可见，断开时会等待选中的来源。DSH 的工作状态、工具、报错、完成、中断、压缩和用量变化会触发相应动作。
 3. 桌面版启动后，DSH 页面里的角色会收起并暂停播放。菜单栏选择「退出」后，页面通常会在几秒内恢复。长时间位于后台的页面可能要等到下次轮询。
 
@@ -82,11 +82,21 @@ bash desktop/macos/build.sh
 open -g "dist/Femme Soule.app"
 ```
 
+如需拖拽安装的 DMG，准备好上述依赖后，在仓库根目录直接执行以下命令。脚本会自行构建应用，无需先运行 `build.sh`。
+
+```sh
+bash desktop/macos/dmg.sh
+```
+
+脚本先核对 `package.json`、`desktop/tauri.conf.json`、`desktop/Cargo.toml` 和 `desktop/Cargo.lock` 中的项目版本，再在独立目录生成应用。它会校验映像、只读挂载、复制应用并检查临时签名和文件内容。全部通过后才写入或替换 `dist/Femme-Soule-<版本>-macOS-arm64-local.dmg`，保留其他版本和独立构建的 `.app`。
+
+从菜单栏退出正在运行的旧版，双击 DMG，将应用拖到 `Applications`，推出映像后从「应用程序」启动。映像内附中文安装说明。应用仅有本机临时签名，未经 Apple 公证。若系统拦截，请保留安全设置。请勿二次分发。生成的映像不提交到 Git。
+
 构建脚本调用共享的 `desktop/build.mjs`。本机 WKWebView 在播放原始 VP9 WebM 时丢失 Alpha，直接用 FFmpeg 封装的 HEVC 样片也未通过解码测试。Mac 构建改用 FFmpeg 的 libvpx 解出 BGRA，再由 AVAssetWriter 编码 [HEVC with Alpha](https://developer.apple.com/videos/play/wwdc2019/506/)。除系统框架外，转换工具只在构建时使用。缓存写入 `desktop/target/mac-media/`，输入或编码脚本变动后重新生成。Windows 和 DSH 继续使用原始 WebM。勿提交生成的影片、图标、应用包及构建缓存。
 
 ### 验证
 
-普通自检不接管 DSH。加上 `--verify-instance` 会在测试期间占用常规实例锁，并通过第二个进程及系统 `open` 检查隐藏后唤醒。运行前先退出常规实例。测试真实 DSH 时，先启用本分支插件并退出常规桌宠，再运行 `"dist/Femme Soule.app/Contents/MacOS/femme-soule" --verify --verify-dsh`。这会短暂接管 DSH，只有实际收到心跳才会通过。`liveDSH` 表示真实连接，`followDSH` 和 `library` 分别验证模拟来源切换与台词编辑器。自检不发起模型请求，不写入台词。
+普通自检不接管 DSH。加上 `--verify-instance` 会在测试期间占用常规实例锁，并通过第二个进程及系统 `open` 检查隐藏后唤醒。运行前先退出常规实例。测试真实 DSH 时，先启用配套的 DSH 插件并退出常规桌宠，再运行 `"dist/Femme Soule.app/Contents/MacOS/femme-soule" --verify --verify-dsh`。这会短暂接管 DSH，只有实际收到心跳才会通过。`liveDSH` 表示真实连接，`followDSH` 和 `library` 分别验证模拟来源切换与台词编辑器。自检不发起模型请求，不写入台词。
 
 自检用模拟会话驱动真实窗口完成左右往返，并检查移动开关、触发条件和中断。更新检查默认使用模拟响应，只检查系统能否找到浏览器，不打开网页。在 `--verify` 后追加 `--verify-updates` 可通过菜单栏处理逻辑实际查询一次 GitHub，结果见 `liveUpdate`。
 
