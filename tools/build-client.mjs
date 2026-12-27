@@ -41,7 +41,9 @@ const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
 // 资源版本号：用全部动画 + 海报的字节数拼一个短哈希，长缓存也能立刻失效。
 const petDir = path.join(ROOT, 'assets', 'pet')
 let acc = 0
-for (const name of fs.readdirSync(petDir)) {
+// Windows 和 macOS 的目录顺序可能不同，忽略 .DS_Store 等隐藏文件。
+for (const name of fs.readdirSync(petDir).sort()) {
+  if (name.startsWith('.')) continue
   const p = path.join(petDir, name)
   const st = fs.statSync(p)
   if (st.isFile()) acc = (acc * 31 + st.size + name.length) % 2176782336

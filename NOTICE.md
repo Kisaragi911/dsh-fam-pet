@@ -1,18 +1,19 @@
 # NOTICE
 
-> **本项目（DSH 插件与 Windows 桌面版）是非官方同人作品 / This is an unofficial fan work.**
+> **本项目（DSH 插件、Windows 与 macOS 桌面版）是非官方同人作品 / This is an unofficial fan work.**
 > 角色与游戏的一切权利归 **Alliance Arts Inc. / WHO YOU** 及原权利人所有。
 > 本项目与官方无任何隶属、授权或背书关系。
 > *A fan work of “Drunken Goddess Reflux” (Japanese title: PUKEY GODDESS SHOT TRICK). Not affiliated with or endorsed by Alliance Arts Inc. or WHO YOU.*
 
 **本 NOTICE 不授予你对任何第三方素材的权利。** 代码按 MIT（见 `LICENSE`），角色与素材的权利仍在原权利人手里。
 
-本项目目前有两个可运行的形态：
+本项目支持以下运行方式。
 
 | 形态 | 位置 | 说明 |
 |---|---|---|
 | DSH 插件 | 仓库根目录（`lib/` + `assets/`） | 在 DeepSeek Harness 的 Web 界面里显示桌宠 |
 | Windows 桌面版 | `desktop/`（Tauri 2 + WebView2） | 独立 EXE，直接读取本地 Codex 会话，可脱离 DSH 单独运行 |
+| macOS 本地体验版 | `desktop/`（Tauri 2 + WKWebView） | Apple Silicon 本地构建，跟随本机 Codex 和 DSH |
 
 ---
 
@@ -105,7 +106,7 @@
 
 1. 前端轮询 DSH 宿主的 `/dsh-fam/state`（前台约每秒一次、后台约每五秒一次）。可用时会在请求头里带上当前会话标题和上下文百分比，即使桌面版没有启动也会发送给宿主。
 2. 余额数字来自 DSH 账号服务的 `getBalance`。
-3. 在 Windows 上，宿主随轮询探测命名管道 `\\.\pipe\dsh-fam-pet-v1-<用户名>`。没有网页轮询时，启用中的后端插件每两秒继续探测，最后选中的会话标题仅缓存在内存中。并发探测共享结果，单次超时 350 ms，最近在线时允许短暂重试。连通后只发送下列摘要，**不发送消息正文、会话 ID 或工具输出**。
+3. 在 Windows 上，宿主随轮询探测命名管道 `\\.\pipe\dsh-fam-pet-v1-<用户名>`。macOS 使用第 5.3 节的本地套接字。没有网页轮询时，启用中的后端插件每两秒继续探测，最后选中的会话标题仅缓存在内存中。并发探测共享结果，单次超时 350 ms，最近在线时允许短暂重试。连通后只发送下列摘要，**不发送消息正文、会话 ID 或工具输出**。
    会话标题（最多 120 字）、上下文百分比、今日花费与 token 数、余额、峰谷时段、工作状态、
    成功/失败与报错计数、压缩次数、轮次结束计数和中断标志。
 
@@ -139,10 +140,18 @@
 
 **会话标题可能包含提问原文。** 「状态跟随」只决定动作和醉度，锁定 DeepSeek 时仍会读取并显示在线 Codex 会话的摘要。录屏时可取消勾选「气泡会话名」和「气泡用量」。右键面板仍会显示两端摘要。若希望桌面版停止读取这些数据，请从托盘选择「退出」。
 
-### 5.3 清理
+### 5.3 macOS 本地体验版
+
+- 桌宠通过系统 libproc 检查当前用户的进程名和 `codex` 进程打开的文件路径、写入标记，以识别在线会话。仅读取 `CODEX_HOME`（默认 `~/.codex`）下的 `sessions/YYYY/MM/DD/rollout-*.jsonl` 和 `session_index.jsonl`。可用 `FAM_CODEX_THREAD` 限定会话。
+- 从会话头判断子代理，从日志提取事件类型、状态、时间和用量，从索引取标题。忽略消息正文、命令和工具输出，不另存会话数据，不访问登录凭证或账号接口，不上传会话信息。设置保存在本机 WKWebView 存储中。
+- 会话标题可能含有提问原文。可以关闭「气泡会话名」和「气泡用量」，右键面板仍显示摘要。菜单栏选择「退出」即可停止读取。
+- DSH 插件经 Unix 域套接字发送第 5.1 节的摘要。桌面版仅返回固定握手，不向 DSH 发送 Codex 数据。套接字为 `~/Library/Application Support/FemmeSoule/desktop.sock`，路径超过系统限制时使用 `/private/tmp/fam-pet-<uid>/desktop.sock`。目录仅限当前用户访问，服务端检查用户 ID，客户端检查目录和套接字的所有者及权限。同一用户下的其他进程仍可能冒充对端。
+- 桌宠将自定义台词和手动导出文件写入 `~/Library/Application Support/FemmeSoule/`。手动发送的完整台词副本分别保存在子目录 `Exchange/dsh.json` 和 `Exchange/desktop.json`，明文存储，接收方确认后才覆盖。心跳不含台词。
+
+### 5.4 清理
 
 - 插件：删掉 `.dshfam.json` 与浏览器 localStorage 里的 `dshfam-*` 键；
-- 桌面版的「开机自启」默认关闭。打开后仅在当前用户的 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入 `FemmeSoule.DSH`，内容为带引号的 EXE 路径和 `--fam-login` 参数。卸载前先关闭该开关以删除启动项，再退出并删除程序目录。若只想清除设置和缓存，退出后删除程序旁的 `FemmeSoule.WebView2/`。
+- Windows 桌面版的「开机自启」默认关闭。打开后仅在当前用户的 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入 `FemmeSoule.DSH`，内容为带引号的 EXE 路径和 `--fam-login` 参数。卸载前先关闭该开关以删除启动项，再退出并删除程序目录。若只想清除设置和缓存，退出后删除程序旁的 `FemmeSoule.WebView2/`。
 - 如需清除台词副本，请另行删除相应的自定义文件、导出文件和交换目录中的 `dsh.json`、`desktop.json`。
 - 两端均不安装系统服务或 Codex 钩子。
 

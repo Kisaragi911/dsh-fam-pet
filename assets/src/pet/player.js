@@ -88,6 +88,7 @@ export function createPlayer(opts) {
     p.cancelled = true
     pending = null
     if (p.timer) clearTimeout(p.timer)
+    if (p.frame != null) p.incoming.cancelVideoFrameCallback(p.frame)
     try { p.incoming.removeEventListener('loadeddata', p.onReady) } catch (err) {}
     try { p.incoming.removeEventListener('canplay', p.onReady) } catch (err) {}
   }
@@ -125,6 +126,18 @@ export function createPlayer(opts) {
       return false
     }
 
+    // If a short action was cancelled before its first frame, the desired
+    // loop is still visible. Don't start a second copy on the other layer.
+    const visible = videos[front]
+    if (opts.reuseLoops && loop && pending && visible.__clip === name &&
+        visible.__loop && !visible.paused && !visible.ended && !visible.error && visible.readyState >= 2) {
+      const abandoned = pending.incoming
+      cancelPending()
+      currentName = name
+      currentLoop = true
+      abandoned.pause()
+      return true
+    }
     cancelPending()
 
     const back = 1 - front
@@ -133,11 +146,29 @@ export function createPlayer(opts) {
     currentName = name
     currentLoop = !!loop
 
+    // WebKit keeps the previous loop on the idle layer. Resume it without
+    // reloading the movie or restarting its decoder after every action.
+    const reuse = opts.reuseLoops && loop && incoming.__loop && incoming.__clip === name &&
+      !incoming.error && !incoming.ended && incoming.readyState >= 2
+    // A third clip may arrive partway through the previous crossfade.
+    // Replacing src immediately discards that layer's pixels. Finish just
+    // the two opacity transitions so the decoded front stays fully visible.
+    if (!reuse && opts.waitForFrame && incoming.__clip) {
+      for (const v of videos) {
+        for (const transition of v.getAnimations?.() || []) {
+          if (transition.transitionProperty === 'opacity') transition.finish()
+        }
+      }
+    }
     incoming.loop = !!loop
     incoming.__clip = name
     incoming.__loop = !!loop
-    incoming.src = urlOf(clip)
-    try { incoming.currentTime = 0 } catch (err) {}
+    if (!reuse) incoming.src = urlOf(clip)
+    // On WebKit, seeking just after assigning src can invalidate the first frame.
+    const waitForFrame = opts.waitForFrame && incoming.requestVideoFrameCallback
+    if (!waitForFrame && !reuse) {
+      try { incoming.currentTime = 0 } catch (err) {}
+    }
     const starting = incoming.play()
     if (starting && starting.catch) {
       starting.catch(function (err) {
@@ -162,7 +193,7 @@ export function createPlayer(opts) {
       // 淡出结束后把旧的那层停掉，避免两条流同时解码。
       const old = outgoing
       setTimeout(function () {
-        if (old !== videos[front]) {
+        if (old !== videos[front] && (!pending || old !== pending.incoming)) {
           try { old.pause() } catch (err) {}
         }
       }, FADE_MS + 40)
@@ -170,6 +201,17 @@ export function createPlayer(opts) {
       show()
     }
     pending = item
+    if (reuse && opts.onReuse) opts.onReuse(incoming)
+    if (reuse && !waitForFrame && !incoming.paused) {
+      // Without a frame callback we can use the already decoded image.
+      item.onReady()
+      return true
+    }
+    if (waitForFrame) {
+      // loadeddata can precede presentation of the transparent HEVC layer.
+      item.frame = incoming.requestVideoFrameCallback(item.onReady)
+      return true
+    }
     incoming.addEventListener('loadeddata', item.onReady)
     incoming.addEventListener('canplay', item.onReady)
     if (starting && typeof starting.then === 'function') {
@@ -241,5 +283,6 @@ export function createPlayer(opts) {
     get isPaused() { return paused },
     get isLooping() { return currentLoop },
     get video() { return videos[front] },
+    get targetVideo() { return pending ? pending.incoming : videos[front] },
   }
 }

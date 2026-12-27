@@ -747,7 +747,7 @@ export function makeSettingsSection(React) {
           h('span', { style: S.status }, '共 ' + lineCount + ' 句'),
           h('span', { style: S.status, role: 'status' }, linesStatus)
         ),
-        h('div', { style: S.hint }, '每类最多 40 句，每句最多 200 字。请先保存，再发送整本台词库。同一 Windows 用户可在另一端确认接收，无需同时运行。'),
+        h('div', { style: S.hint }, '每类最多 40 句，每句最多 200 字。请先保存，再发送整本台词库。同一台电脑的同一用户可在另一端确认接收，无需同时运行。'),
         h('div', { style: S.row },
           h('button', { style: S.btn, type: 'button', disabled: locked, onClick: () => transfer('sendLines') }, '发送到桌面版'),
           h('button', { style: S.btn, type: 'button', disabled: locked, onClick: () => transfer('receiveLines') }, '接收桌面版'),

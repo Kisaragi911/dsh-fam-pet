@@ -1,7 +1,7 @@
 # dsh-fam-pet · 梵·醺儿
 
 把《酒鬼女神的酒诡》（*Drunken Goddess Reflux*）里万魔殿的酒魔 **梵·醺儿 / Femme Soule**
-请进 DeepSeek Harness，或让她在 Windows 桌面上陪你用 DeepSeek 和 Codex。
+请进 DeepSeek Harness，或让她在 Windows 和 Apple Silicon Mac 桌面上陪你用 DeepSeek 和 Codex。
 
 这次她喝的不是烈酒，是你这个会话里越堆越多的上下文。
 
@@ -27,12 +27,13 @@
 |---|---|---|
 | DSH 聊天界面 | 在「插件 → Add plugin」输入 `https://github.com/ste1lifex/dsh-fam-pet` | 当前激活的 DSH 会话 |
 | Windows 桌面 | 在 [Releases](https://github.com/ste1lifex/dsh-fam-pet/releases/latest) 下载 `FemmeSoule-*-win64.zip`，解压后双击 `FemmeSoule.exe`（需要 WebView2）；也可按[桌面版说明](desktop/README.md)从源码构建 | 本机 Codex、DSH，或在两者间自动切换 |
+| macOS 本地体验版 | [Apple Silicon 构建与操作](desktop/README.md#macos-本地体验版) | 本机 Codex、DSH 或自动切换，Mac 联动需要本分支的 DSH 插件 |
 
 只用 Codex 时，无需安装 DSH 或额外的 Codex 插件。桌面版根据本地日志活动判断正在使用的会话，多会话并行时可能与前台标签不同。
 
-要跟随 DeepSeek，请在同一台 Windows 电脑、同一用户下启用新版 DSH 插件。只要 DSH 后端和插件仍在运行，关掉浏览器也能继续联动。桌面版启动后，网页里的醺儿会自动收起。单击系统托盘头像可暂时隐藏桌宠，右键选择「退出」后，网页里的醺儿会在几秒内回来。
+要跟随 DeepSeek，请在同一台电脑、同一用户下启用新版 DSH 插件。macOS 体验版请使用本地开发链接安装当前分支。只要 DSH 后端和插件仍在运行，关掉浏览器也能继续联动。桌面版启动后，网页里的醺儿会自动收起。从 Windows 托盘或 Mac 菜单栏选择「退出」后，网页里的醺儿会在几秒内回来。
 
-**检查更新**可在桌面版右键菜单、系统托盘菜单或 DSH 的梵·醺儿设置页使用。点击后会将当前端的版本与 GitHub 最新正式版比较。可点「发布页」查看更新说明，程序不会自动下载或安装。
+**检查更新**可在桌宠右键菜单、Windows 系统托盘、Mac 菜单栏或 DSH 的梵·醺儿设置页使用。点击后会将当前端的版本与 GitHub 最新正式版比较。可点「发布页」查看更新说明，程序不会自动下载或安装。
 
 桌面版右键面板显示两端的会话名，以及 DSH 今日花费、token 数、余额和峰谷时段，Codex 五小时和每周额度的已用比例。录屏前可以关闭「气泡会话名」和「气泡用量」，打开菜单时仍能看到这些信息。详见[数据与隐私](NOTICE.md#5-数据与隐私)。
 
@@ -74,6 +75,7 @@
 |---|---|---|
 | **两端通用** | 右键点她身上 | 大小、透明度、气泡大小与驻留、常驻气泡、移动彩蛋、吸附强度、镜像、音效、音量、归位 |
 | **DSH 插件** | 右键 → 报账 | 播报花费与余额 |
+| **macOS 体验版** | 双指点按角色或点击菜单栏头像 | 隐藏、显示、设置、检查更新、归位、退出。支持全屏暂停、唤醒恢复和低电量模式 |
 | **Windows 桌面版** | 右键角色或托盘头像 → 设置 | 状态跟随、气泡会话名与用量、始终置顶、退出。当前显示器有前台全屏应用时自动暂停 |
 | **DSH 设置 → 梵·醺儿** | 设置里左栏 | 余额阈值、闲时闲聊节奏、**台词库**、**计费（自定义供应商）** |
 
@@ -154,9 +156,9 @@
 
 ## 台词
 
-**只装桌面版也能改台词。** 右键角色 → 台词库，按场景选择分类，一行一句。保存后下一次触发该分类时生效。桌面版把自定义分类写在 EXE 旁的 `lines.json`，外部修改后点「重新加载」。[查看桌面版说明](desktop/README.md#台词库)
+**只装桌面版也能改台词。** 右键角色 → 台词库，按场景选择分类，一行一句。保存后下一次触发该分类时生效。Windows 把自定义分类写在 EXE 旁的 `lines.json`，macOS 使用 `~/Library/Application Support/FemmeSoule/lines.json`，外部修改后点「重新加载」。[查看桌面版说明](desktop/README.md#台词库)
 
-**同机双向同步**需要两端均为 1.2.0 或更高版本，且使用同一 Windows 用户。安装目录不限，两端无需同时运行。
+**同机双向同步**要求使用同一系统用户。Windows 需要两端均为 1.2.0 或更高版本，macOS 请使用本分支的插件和体验版。安装目录不限，两端无需同时运行。
 
 | 方向 | 保存后在发送端选择 | 在接收端选择 |
 |---|---|---|
@@ -205,7 +207,7 @@ https://github.com/ste1lifex/dsh-fam-pet
 ├── package.json                 # dsh.bundle.patch + dsh.client.platform=web
 ├── icon.png                     # 插件图标（角色面部）
 ├── locale/{zh,en}.json          # 插件管理里的标题/描述/详情路径
-├── desktop/                     # Windows 桌面版源码、构建脚本与自检
+├── desktop/                     # Windows 桌面版与 macOS 原型、构建脚本与自检
 ├── lib/                         # DSH 宿主逻辑与客户端入口
 │   ├── desktop.js               #   本机桌面版在线探测与状态摘要
 │   ├── index.js                 #   装配：store + events + routes
@@ -277,7 +279,7 @@ python tools/build-pet-assets.py --artbook <画册> --only deal,puke_c   # 只�
 
 ## 已知边界
 
-- DSH 插件只在 **Web 界面**（`shell.overlay`）显示，窄窗口里气泡会翻到她下方。桌面版目前仅验证了 Windows x64。
+- DSH 插件只在 **Web 界面**（`shell.overlay`）显示，窄窗口里气泡会翻到她下方。Windows x64 有正式版，Apple Silicon Mac 提供本地体验版。
 - 动画是 24fps 的竖构图半身，素材底边本来是齐的，界面用一层遮罩柔化；
   大小拉到 220% 会略微发虚（素材 640px 宽）。
 - 不同动作的取景由素材决定，切换时她的「镜头大小」会有变化（游戏本体也是这样）。
@@ -297,4 +299,4 @@ python tools/build-pet-assets.py --artbook <画册> --only deal,puke_c   # 只�
   已按指引标注同人身份；**不用于训练生成式 AI / NFT / 商业用途**；不发布到 Steam / Epic / 主机 / 应用商店。
 - 仓库里的官方素材是 `assets/pet/` 的 33 段成品动画（6.1 MB）、海报与 `icon.png`。
 - 素材来源、官方指引条款与撤回承诺见 [`NOTICE.md`](NOTICE.md)。
-- DSH 插件使用宿主和 Node 内置模块。桌面版使用 Tauri 2 与系统 WebView2 Runtime，依赖说明见 [NOTICE.md](NOTICE.md#6-第三方)。
+- DSH 插件使用宿主和 Node 内置模块。桌面版使用 Tauri 2，Windows 使用系统 WebView2 Runtime，macOS 使用 WKWebView，依赖说明见 [NOTICE.md](NOTICE.md#6-第三方)。

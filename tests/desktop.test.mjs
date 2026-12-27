@@ -56,7 +56,7 @@ test('在线状态下探测失败会小步重试，不会立刻判定桌面版�
   let clock = 1000
   const connect = scriptedConnect(['greeting', 'fail', 'greeting'])
   const probe = createDesktopProbe({
-    connect,
+    platform: 'win32', connect,
     now: function () { return clock },
     sleep: async function () { clock += 40 },
     retryBudgetMs: 300,
@@ -71,7 +71,7 @@ test('短暂失败在宽限期内仍算在线，超过宽限才恢复 DSH', asyn
   let clock = 1000
   const connect = scriptedConnect(['greeting', 'fail', 'fail'])
   const probe = createDesktopProbe({
-    connect,
+    platform: 'win32', connect,
     now: function () { return clock },
     sleep: async function () { clock += 40 },
     retryBudgetMs: 0,
@@ -86,8 +86,46 @@ test('短暂失败在宽限期内仍算在线，超过宽限才恢复 DSH', asyn
 
 test('并发轮询共用同一次探测，不会互相挤掉管道', async () => {
   const connect = scriptedConnect(['greeting'])
-  const probe = createDesktopProbe({ connect })
+  const probe = createDesktopProbe({ platform: 'win32', connect })
   const [a, b, c] = await Promise.all([probe.active(SNAP), probe.active(SNAP), probe.active(SNAP)])
   assert.deepEqual([a, b, c], [true, true, true])
   assert.equal(connect.calls.length, 1, '三个并发请求只应发起一次探测')
+})
+
+test('macOS 体验版不使用 Windows 命名管道', async () => {
+  const connect = scriptedConnect(['greeting'])
+  assert.equal(await createDesktopProbe({ platform: 'darwin', home: '/nonexistent/fam-test', connect }).active(SNAP), false)
+  assert.equal(connect.calls.length, 0)
+})
+
+test('macOS only sends to a private, user-owned desktop socket', { skip: process.platform !== 'darwin' }, async t => {
+  const { chmod, mkdir, mkdtemp, rm, symlink, unlink } = await import('node:fs/promises')
+  const { macSupport } = await import('../lib/macos.js')
+  const home = await mkdtemp('/private/tmp/fam-')
+  const dir = macSupport(home) + '/FemmeSoule'
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  const file = dir + '/desktop.sock'
+  const server = createServer()
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    await rm(home, { recursive: true })
+  })
+  server.listen(file)
+  await once(server, 'listening')
+  const active = () => createDesktopProbe({ platform: 'darwin', home }).active(SNAP)
+  await chmod(file, 0o666)
+  assert.equal(await active(), false)
+  await chmod(file, 0o600)
+  await chmod(dir, 0o755)
+  assert.equal(await active(), false)
+  await chmod(dir, 0o700)
+  const packet = new Promise(resolve => server.once('connection', socket => {
+    socket.write('fam-pet/1\n')
+    socket.once('data', bytes => { resolve(JSON.parse(bytes)); socket.end() })
+  }))
+  assert.equal(await active(), true)
+  assert.deepEqual(await packet, SNAP)
+  await unlink(file)
+  await symlink('missing', file)
+  assert.equal(await active(), false)
 })

@@ -13,6 +13,9 @@ import { createScoot } from '../assets/src/core/scoot.js'
 import manifest from '../assets/src/pet/manifest.json'
 import { createDialogueEditor } from './dialogues.js'
 import { addLoginSwitch } from './startup.js'
+import { macActivity, macCodexUsage } from './macos/codex.js'
+import { pollDelay } from './macos/power.js'
+import { verifyMac } from './macos/verify.js'
 import { verify } from './verify.js'
 import { createFollower, sources } from './follow.js'
 import { checkRelease } from '../assets/src/shared/updates.js'
@@ -32,16 +35,76 @@ const usage = () => summaries
 const bubble = createBubble({ anchorRect, settings, usage })
 const sfx = createSfx(() => settings)
 let percent = null
-let status = '等待 Codex 会话'
+let status = '等待连接'
+if (MAC_PILOT) {
+  document.title = '梵·醺儿'
+  document.body.classList.add('macos')
+  for (const clip of Object.values(manifest.clips)) clip.file = clip.file.replace(/\.webm$/, '.mov')
+}
 let failure = null
+const retried = new WeakSet()
 const player = createPlayer({
-  stage: pet, manifest, baseUrl: './pet/',
+  stage: pet, manifest, waitForFrame: MAC_PILOT, reuseLoops: MAC_PILOT, baseUrl: './pet/',
+  onReuse(v) {
+    // Reused layers won't emit a new loadstart or canplay.
+    retried.delete(v)
+    if (v.paused && !suspended) invoke('play_current')
+  },
   onEnd: () => machine.onClipEnd(),
   onFail: () => {
     failure = '动画解码失败，已显示静态图'
     showStatus()
   },
 })
+if (MAC_PILOT) {
+  // WKWebView can reject autoplay in Low Power Mode. Only retry a muted,
+  // visible clip, never a layer that has already faded out.
+  window.addEventListener('fam-play-current', () => {
+    const v = player.targetVideo
+    if (!suspended && !hostPaused && !document.hidden && v?.muted && v.paused && !v.ended && v.readyState >= 2) {
+      v.play().catch(() => { failure = '请点击角色开始播放'; showStatus() })
+    }
+  })
+  pet.addEventListener('canplay', event => {
+    if (event.target === player.targetVideo && event.target.paused && !suspended) invoke('play_current')
+  }, true)
+  // WebKit can also pause a decoded layer *after* canplay. Retry once
+  // per load, only if the same muted clip is still wanted and visible.
+  pet.addEventListener('loadstart', ({ target }) => retried.delete(target), true)
+  pet.addEventListener('pause', ({ target: v }) => {
+    const active = () => !suspended && !hostPaused && !document.hidden && !player.isPaused &&
+      v === player.targetVideo && v.muted && v.paused && !v.ended && v.readyState >= 2
+    if (!active() || retried.has(v)) return
+    const clip = v.__clip
+    setTimeout(() => {
+      if (v.__clip !== clip || !active() || retried.has(v)) return
+      retried.add(v)
+      invoke('play_current')
+    }, 150)
+  }, true)
+  window.addEventListener('fam-drag-end', settleAfterDrag)
+  window.addEventListener('fam-power', event => { lowPower = event.detail === true })
+  window.addEventListener('fam-recover', () => {
+    down = null
+    clearTimeout(settleTimer)
+    if (hostPaused) return
+    // Geometry may be unavailable for a moment after a display reconnects.
+    const layout = trip ? stopScoot() : arrange(false)
+    layout.catch(() => setTimeout(() => {
+      if (!hostPaused) arrange(false).catch(() => {})
+    }, 900))
+    if (!document.hidden) {
+      resumeRendering()
+      invoke('play_current')
+    }
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      down = null
+      pauseRendering()
+    } else if (!hostPaused) resumeRendering()
+  })
+}
 const machine = createMachine({
   player, manifest, getDrunkLevel: () => drunkLevel(percent), getContextPercent: () => percent,
 })
@@ -58,7 +121,12 @@ function apply(snapshot, source = null) {
   const before = percent
   percent = snapshot?.capacity && snapshot.used != null
     ? Math.min(100, Math.round(100 * snapshot.used / snapshot.capacity)) : null
-  status = snapshot ? (source ? sources[source] + ' · ' : '') + (snapshot.running ? '工作中' : '待机') + ' · ' +
+  if (MAC_PILOT) {
+    const context = percent === null ? '上下文未知' : '上下文 ' + percent + '% · ' + drunkStage(percent).label
+    const name = source === 'deepseek' ? 'DSH' : 'Codex'
+    status = snapshot ? name + ' · ' + macActivity(snapshot) + ' · ' + context :
+      (source ? '等待 ' + name : '等待连接')
+  } else status = snapshot ? (source ? sources[source] + ' · ' : '') + (snapshot.running ? '工作中' : '待机') + ' · ' +
     (percent === null ? '用量未知' : drunkStage(percent).label + ' ' + percent + '%') :
     (source ? '等待 ' + sources[source] : '等待连接')
   showStatus()
@@ -72,13 +140,15 @@ function apply(snapshot, source = null) {
     if (pool) say(pool)
   }
 }
-let pollTimer, revision = 0, suspended = false, resumed = false
+let lowPower = false
+let pollTimer, revision = 0, suspended = false, resumed = false, hostPaused = false
 function samplePair(pair) {
   const [codex, dsh] = pair
-  summaries = [codexUsage(codex), deepseekUsage(dsh)]
+  summaries = [MAC_PILOT ? macCodexUsage(codex) : codexUsage(codex), deepseekUsage(dsh)]
   if (panel.isOpen) panel.refreshUsage()
   const result = follow(settings.source, codex, dsh)
-  if (resumed && result.snapshot) result.snapshot.action = null
+  if (MAC_PILOT && result.source === 'codex' && codex?.switched) result.switched = true
+  if ((resumed || result.switched) && result.snapshot) result.snapshot.action = null
   if (result.switched || resumed) {
     stopScoot()
     machine.clearActions()
@@ -99,7 +169,7 @@ async function poll() {
   const pair = await invoke('sample').catch(() => [null, null])
   if (id !== revision) return
   samplePair(pair)
-  pollTimer = setTimeout(poll, 1000)
+  pollTimer = setTimeout(poll, MAC_PILOT ? pollDelay(pair, lowPower) : 1000)
 }
 
 function pauseRendering() {
@@ -121,9 +191,17 @@ function resumeRendering() {
   if (testing) machine.refreshContextLook()
   else poll()
   player.resume()
+  if (MAC_PILOT) invoke('play_current')
 }
-window.addEventListener('fam-pause', pauseRendering)
-window.addEventListener('fam-resume', resumeRendering)
+window.addEventListener('fam-pause', () => {
+  hostPaused = true
+  down = null
+  pauseRendering()
+})
+window.addEventListener('fam-resume', () => {
+  hostPaused = false
+  resumeRendering()
+})
 window.addEventListener('fam-settings', () => toggleMenu(true))
 window.addEventListener('fam-tray-unavailable', () => {
   panel.element.querySelector('.hint').textContent = '系统托盘不可用，可右键醺儿设置或退出'
@@ -170,7 +248,7 @@ const panel = createPanel({
   },
   onExit: () => invoke('quit'),
   onClose() {
-    dialogues.hide()
+    dialogues.hide?.()
     if (resetting || dimensionsChanged) arrange(resetting)
     else updateRegions()
     dimensionsChanged = false
@@ -178,35 +256,42 @@ const panel = createPanel({
   },
 })
 
-const dialogues = createDialogueEditor(panel.element, invoke)
-const refreshStartup = addLoginSwitch(panel.element, invoke)
-const updates = document.createElement('div')
-updates.className = 'updates'
-updates.innerHTML = '<span></span><button>检查更新</button><button>发布页</button><output aria-live="polite"></output>'
-updates.querySelector('span').textContent = 'v' + version
-panel.element.append(updates)
-const [check, release] = updates.querySelectorAll('button')
-const message = updates.querySelector('output')
-async function checkUpdates() {
-  updates.scrollIntoView({ block: 'nearest' })
-  if (check.disabled) return
-  check.disabled = true
-  message.textContent = '正在查询 GitHub…'
-  try {
-    message.textContent = await checkRelease(version)
-  } catch {
-    message.textContent = '检查失败，请稍后重试或查看发布页'
-  } finally {
-    check.disabled = false
-    if (panel.isOpen) updates.scrollIntoView({ block: 'nearest' })
+const dialogues = createDialogueEditor(panel.element, invoke, MAC_PILOT ? {
+  folder: '「~/Library/Application Support/FemmeSoule」内',
+  focus: enabled => invoke('edit_focus', { enabled }),
+} : {})
+const refreshStartup = MAC_PILOT ? () => {} : addLoginSwitch(panel.element, invoke)
+function addUpdates() {
+  const updates = document.createElement('div')
+  updates.className = 'updates'
+  updates.innerHTML = '<span></span><button>检查更新</button><button>发布页</button><output aria-live="polite"></output>'
+  updates.querySelector('span').textContent = 'v' + version
+  panel.element.append(updates)
+  const [check, release] = updates.querySelectorAll('button')
+  const message = updates.querySelector('output')
+  async function checkUpdates() {
+    updates.scrollIntoView({ block: 'nearest' })
+    if (check.disabled) return
+    check.disabled = true
+    message.textContent = '正在查询 GitHub…'
+    try {
+      message.textContent = await checkRelease(version)
+    } catch {
+      message.textContent = '检查失败，请稍后重试或查看发布页'
+    } finally {
+      check.disabled = false
+      if (panel.isOpen) updates.scrollIntoView({ block: 'nearest' })
+    }
   }
+  check.onclick = checkUpdates
+  release.onclick = () => invoke('open_release').catch(() => { message.textContent = '无法打开浏览器' })
+  window.addEventListener('fam-updates', async () => {
+    await toggleMenu(true)
+    checkUpdates()
+  })
 }
-check.onclick = checkUpdates
-release.onclick = () => invoke('open_release').catch(() => { message.textContent = '无法打开浏览器' })
-window.addEventListener('fam-updates', async () => {
-  await toggleMenu(true)
-  checkUpdates()
-})
+
+addUpdates()
 
 function paint() {
   flipped = settings.mirror === 'always' || (settings.mirror === 'auto' && onRight)
@@ -337,16 +422,20 @@ function settleAfterDrag() {
 pet.onpointerdown = event => {
   if (event.button !== 0) return
   down = { x: event.screenX, y: event.screenY }
-  pet.setPointerCapture(event.pointerId)
+  if (!MAC_PILOT || event.isTrusted) pet.setPointerCapture(event.pointerId)
 }
 pet.onpointermove = async event => {
   if (!down || !(event.buttons & 1)) return
   if (Math.hypot(event.screenX - down.x, event.screenY - down.y) < 3) return
   down = null
   pet.releasePointerCapture(event.pointerId)
-  // Finish re-anchoring before Windows takes over the drag.
+  // Finish re-anchoring before the native drag starts.
   if (trip) await stopScoot()
-  if (!suspended) invoke('drag').then(settleAfterDrag)
+  if (!suspended) {
+    clearTimeout(settleTimer)
+    await invoke('drag')
+    if (!MAC_PILOT) settleAfterDrag()
+  }
 }
 pet.onpointercancel = pet.onlostpointercapture = () => { down = null }
 pet.onpointerup = event => {
@@ -359,7 +448,7 @@ document.oncontextmenu = event => {
   toggleMenu(!panel.isOpen)
 }
 document.onkeydown = event => {
-  if (event.key === 'Escape' && !event.isComposing && !dialogues.back()) toggleMenu(false)
+  if (event.key === 'Escape' && !event.isComposing && !dialogues.back?.()) toggleMenu(false)
 }
 
 async function start() {
@@ -371,16 +460,22 @@ async function start() {
   await arrange(true)
   window.addEventListener('resize', () => trip ? stopScoot() : paint())
   await invoke('topmost', { enabled: settings.topmost })
-  const [snapshot, dsh] = await invoke('sample')
-  samplePair([snapshot, dsh])
+  let snapshot
+  if (!MAC_PILOT) {
+    const pair = await invoke('sample')
+    snapshot = pair[0]
+    samplePair(pair)
+  }
   machine.start()
   testing = await invoke('ready')
   if (testing) {
-    const result = await verify({ player, machine, manifest, apply, snapshot, mask, toggleMenu, bubble, panel, samplePair, settings, interact })
+    const result = await (MAC_PILOT ? verifyMac : verify)({ player, machine, manifest, apply, snapshot, mask, toggleMenu, bubble, panel, samplePair, settings, interact })
     await invoke('report', { result })
     return
   }
-  pollTimer = setTimeout(poll, 1000)
+  if (MAC_PILOT) await poll()
+  else pollTimer = setTimeout(poll, 1000)
+  if (suspended) return
   machine.fire('bow')
   say('idle')
 }

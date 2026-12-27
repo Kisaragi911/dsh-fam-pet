@@ -1,7 +1,11 @@
 use serde::{Deserialize, Serialize};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(test)]
 mod tests;
+#[cfg(target_os = "macos")]
+pub use macos::Monitor;
 use std::{
     collections::HashMap,
     env,
@@ -25,11 +29,25 @@ struct Event {
     kind: Option<String>,
     info: Option<Info>,
     rate_limits: Option<Limits>,
+    #[cfg(target_os = "macos")]
+    item: Option<macos::Item>,
+    #[cfg(target_os = "macos")]
+    exit_code: Option<i32>,
+    #[cfg(target_os = "macos")]
+    status: Option<String>,
 }
 #[derive(Deserialize)]
 struct Limits {
     limit_id: Option<String>,
+    #[cfg_attr(
+        target_os = "macos",
+        serde(default, deserialize_with = "macos::window")
+    )]
     primary: Option<UsageWindow>,
+    #[cfg_attr(
+        target_os = "macos",
+        serde(default, deserialize_with = "macos::window")
+    )]
     secondary: Option<UsageWindow>,
 }
 
@@ -82,6 +100,10 @@ pub struct Snapshot {
     capacity: Option<u64>,
     total: Option<u64>,
     running: bool,
+    #[cfg(target_os = "macos")]
+    phase: Option<&'static str>,
+    #[cfg(target_os = "macos")]
+    switched: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     action: Option<&'static str>,
 }
@@ -93,10 +115,13 @@ impl Snapshot {
         };
         if let Some(stamp) = record
             .timestamp
-            .and_then(|v| OffsetDateTime::parse(&v, &Rfc3339).ok())
+            .as_deref()
+            .and_then(|v| OffsetDateTime::parse(v, &Rfc3339).ok())
         {
             self.active_at = Some(stamp.into());
         }
+        #[cfg(target_os = "macos")]
+        self.mac_event(&record);
         if record.kind == "compacted" {
             self.action = Some("compaction");
             self.used = None;
@@ -110,7 +135,7 @@ impl Snapshot {
             Some("task_started") => self.running = true,
             Some("task_complete") => {
                 self.running = false;
-                if self.action != Some("compaction") {
+                if !matches!(self.action, Some("compaction" | "puke")) {
                     self.action = Some("cheer");
                 }
             }
@@ -123,6 +148,12 @@ impl Snapshot {
             Some("token_count") => {
                 if let Some(limits) = event.rate_limits {
                     if matches!(limits.limit_id.as_deref(), None | Some("codex")) {
+                        // A plan may now expose one window where it previously had two.
+                        #[cfg(target_os = "macos")]
+                        {
+                            self.five_hour = None;
+                            self.week = None;
+                        }
                         for window in [limits.primary, limits.secondary].into_iter().flatten() {
                             if !window.used_percent.is_finite() || window.used_percent < 0. {
                                 continue;
@@ -154,7 +185,9 @@ impl Snapshot {
 
 // Windows may leave last-write timestamps unchanged until Codex closes the file.
 // Rank growing logs by observation time without parsing other chats.
+#[cfg(windows)]
 type Activity = HashMap<PathBuf, (u64, SystemTime)>;
+#[cfg(windows)]
 fn latest(
     root: &Path,
     depth: u8,
@@ -235,6 +268,7 @@ impl Tail {
 
 // Codex holds its current rollout open for writing. A historical file alone
 // must not keep the desktop connected. Never hold this probe handle.
+#[cfg(windows)]
 fn has_writer(path: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::{
@@ -248,6 +282,7 @@ fn has_writer(path: &Path) -> bool {
         .is_err_and(|err| err.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32))
 }
 
+#[cfg(windows)]
 pub struct Monitor {
     title: Option<String>,
     activity: Activity,
@@ -257,6 +292,7 @@ pub struct Monitor {
     scanned: Option<Instant>,
     tail: Tail,
 }
+#[cfg(windows)]
 impl Monitor {
     pub fn new() -> Self {
         let home = env::var_os("CODEX_HOME")

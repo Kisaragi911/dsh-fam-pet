@@ -46,3 +46,8 @@
 .line-editor strong { display: block; color: #ffd3e4; margin-top: 12px }
 .line-editor small, .line-editor .line-count { display: block; color: #e2c1d2; font-size: 12px; margin: 6px 0 }
 .line-editor .line-status { color: #ffc1df; overflow-wrap: anywhere; font-size: 12px; max-height: 90px; overflow: auto }
+
+.macos #dshfam-panel > h4 { flex-wrap: wrap; gap: 4px 8px }
+.macos #dshfam-panel .line-editor textarea { -webkit-user-select: text }
+.macos #dshfam-bubble .head { flex-wrap: wrap }
+.macos #dshfam-bubble .name { white-space: nowrap }
